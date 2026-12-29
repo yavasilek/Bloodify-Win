@@ -2,7 +2,7 @@
 
 [Русский](README.md) · **English** · [Windows source and setup](https://github.com/yavasilek/bloodify/blob/windows/README.en.md) · [Releases](https://github.com/yavasilek/bloodify/releases)
 
-The Windows version is developed on the [windows branch](https://github.com/yavasilek/bloodify/tree/windows). Extract the full x64 ZIP and run `Bloodify.exe` on Windows 11 with AVX2. Choose **English** on the first screen or in Settings. You can play local files without a Spotify account. Use `Check-Update.cmd` to check for Windows previews manually.
+The Windows version is developed on the [windows branch](https://github.com/yavasilek/bloodify/tree/windows). Sign in to GitHub to download the [tested preview from Actions](https://github.com/yavasilek/bloodify/actions/runs/52596314828). Extract the Actions archive and the x64 ZIP inside it, then run `Bloodify.exe` on Windows 11 with AVX2. If VCRUNTIME140.dll is missing, install the [Microsoft Visual C++ x64 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170). Choose **English** on the first screen or in Settings. You can play local files without a Spotify account. Use `Check-Update.cmd` to check for Windows previews manually.
 
 This branch retains the original macOS code. The documentation below describes the [upstream project](https://github.com/awesamarth/bloodify), including its downloads, benchmarks and macOS build instructions.
 
