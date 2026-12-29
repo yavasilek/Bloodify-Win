@@ -21,7 +21,7 @@ pub fn State.shelve(mut s: State) {
 priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     // Behind the page that asks for a sign-in nothing opens, by key or menu.
     if (s.who is .Out | .Waiting) && (m is .Go(_) | .NewList | .Palette | .Stage(_) | .Show(_) | .Equalizer | .FilterOpen | .AddFolder | .Toggle | .Next | .Previous) { return }
-    if !(m is .Tick | .Nothing | .Moved | .Quiet | .Scroll(_) | .SideScroll(_) | .RightScroll(_) | .WordsScroll { .. } | .WordsFollow(_) | .RollEnd(_) | .Hush(_) | .DragTo { .. } | .DragRoll | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .EdgeOver(_)) {
+    if !(m is .Tick | .Nothing | .Moved | .Quiet | .Scroll(_) | .SideScroll(_) | .RightScroll(_) | .WordsScroll { .. } | .WordsFollow(_) | .RollEnd(_) | .Hush(_) | .DragTo { .. } | .RowOver(_) | .DragRoll | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .EdgeOver(_)) {
         s.stirs += 1
         // Whatever is done, the name of the button has been read; one that was still to show doesn't.
         if !s.tip.label.is_empty() {
@@ -30,7 +30,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.tip.shown = false
         }
     }
-    if s.asking && !(m is .Tick | .Nothing | .Moved | .Quiet | .Go(.Search) | .Query(_) | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .RollEnd(_) | .Hush(_) | .EdgeOver(_) | .DragTo { .. } | .Close) { s.asking = false }
+    if s.asking && !(m is .Tick | .Nothing | .Moved | .Quiet | .Go(.Search) | .Query(_) | .AskedMove(_) | .AskedPick | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .RollEnd(_) | .Hush(_) | .EdgeOver(_) | .DragTo { .. } | .RowOver(_) | .Close) { s.asking = false }
     if m is .Slide { .. } | .LookReset { s.looks.rev += 1 }
     if m is .SoloOpen | .SoloClose | .SoloGo | .SoloText(_) | .SoloDeaf | .SoloUse(_) | .SoloRekey | .SoloRemove | .SoloWaited {
         s.solo_on_(m, mut cmds)
@@ -60,6 +60,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .RightScroll(dy) => s.right_scroll = std.f32.clamp(s.right_scroll + dy, 0.0, s.line_most())
         .Press { on, x, y, clicks, mods } => s.press(on, x, y, clicks, mods)
+        .RowOver(r) => s.lit = r
         .DragTo { x, y } => {
             s.drag_to(x, y)
             if s.edge_roll() != 0.0 && !s.edging {
@@ -197,6 +198,11 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.muted = !s.muted
             s.tell_volume()
         }
+        .ShuffleList(uri) => {
+            let on = !s.shuffled.remove(uri)
+            if on { s.shuffled.insert(uri.clone()) }
+            if s.queue.from == uri && s.queue.shuffle != on { s.happen(.Shuffle, mut cmds) }
+        }
         .Shuffle => {
             s.queue.set_shuffle(!s.queue.shuffle)
             s.prepare()
@@ -291,6 +297,13 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             let n = p.found.len()
             if n > 0 { s.palette = .Some(Palette { at: (p.at + (if down { 1 } else { n - 1 })) % n, ..p.clone() }) }
         }
+        .Life => s.dialog = .Some(.Life)
+        .AskedMove(down) => if s.asking {
+            // Up from the first is the field again.
+            let n = s.searches.len()
+            s.asked = if s.asked is .Some(i) { if down { .Some(std.num.min(i + 1, n - 1)) } else if i > 0 { .Some(i - 1) } else { .None } } else if down && n > 0 { .Some(0) } else { .None }
+        }
+        .AskedPick => if s.asking && s.asked is .Some(i) && i < s.searches.len() { s.happen(.SearchFor(s.searches[i].clone()), mut cmds) }
         .PalettePick(i) => if s.palette is .Some(p) && i < p.found.len() {
             let what = p.found[i].msg.clone()
             s.palette = .None
@@ -301,6 +314,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             if t.is_empty() {
                 s.leave_search()
                 s.asking = true
+                s.asked = .None
             } else {
                 s.query = t
                 s.asking = false
@@ -382,9 +396,10 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.go(.Search)
             s.find()
         }
-        .FoundWhole => {
-            s.found.whole = !s.found.whole
-            s.scroll_to(s.off())
+        .FindOnly(kind) => {
+            s.find_only = kind
+            s.scroll_to(0.0)
+            s.find_more()
         }
         .OwnVisuals => s.wishes.push(.Reveal(""))
         .ClearSongs => s.asks.push(.Kept { clear: true })
@@ -483,6 +498,7 @@ priv fn State.show(mut s: State, move p: Place) {
     s.close_all()
     s.sel = Set.new()
     s.cursor = .None
+    s.lit = .None
     s.filter = ""
     s.filtering = false
     s.matches = []
@@ -552,7 +568,10 @@ priv fn State.roll_on(mut s: State, mut cmds: ui.Cmds<Msg>) {
 
 priv fn State.scroll_to(mut s: State, y: f32) {
     let to = std.f32.clamp(y, 0.0, s.most())
+    // Another row comes under the pointer; which one, its next move tells.
+    if to != s.off() { s.lit = .None }
     s.scroll.insert(s.place.key(), to)
+    s.find_more()
 }
 
 /// Works out which rows the page shows, and in which order: whenever its list has changed.
@@ -587,6 +606,7 @@ priv fn State.ask(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.stage = false
     if s.right_alone() { s.right = .None }
     s.asking = !(s.place is .Search)
+    s.asked = .None
     cmds.focus(ui.key("window").child("all").child("up").child("main").child("top").child("ask").child("field").child("q"))
 }
 
@@ -595,6 +615,7 @@ priv fn State.leave_search(mut s: State) {
     s.query = ""
     s.asking = false
     s.found = Found {}
+    s.find_only = ""
     if s.place is .Search { s.show((try s.back.pop()).ok() ?? .Home) }
 }
 
@@ -604,9 +625,34 @@ priv fn State.find(mut s: State) {
         s.found = Found {}
         return
     }
-    s.found.busy = true
-    s.asks.push(.Find { text: t })
+    if s.found.text == t && !s.found.busy && s.found.trouble.is_empty() { return }
     s.scroll.insert("search", 0.0)
+    s.lit = .None
+    if s.finds.find_index({ f => f.text == t }) is .Some(i) {
+        s.found = s.finds[i].clone()
+        s.find_more()
+        return
+    }
+    s.found.busy = true
+    s.asks.push(.Find { text: t, from: 0, count: FIND_FIRST })
+}
+
+/// Few at first, as they come sooner; more of them when one kind fills the page and its end comes near.
+const FIND_FIRST: u64 = 10
+const FIND_MORE: u64 = 50
+pub fn State.find_more(mut s: State) {
+    let f = s.found
+    if !(s.place is .Search) || s.find_only.is_empty() || f.busy || f.coming || !f.more || f.text.is_empty() || s.off() + 2.0 * s.main_h() < s.most() { return }
+    s.found.coming = true
+    s.asks.push(.Find { text: s.found.text.clone(), from: s.found.to, count: FIND_MORE })
+}
+
+/// Keeps what was found for the next time, the last searches only.
+pub fn State.keep_found(mut s: State) {
+    let t = s.found.text.clone()
+    s.finds.retain { f => f.text != t }
+    s.finds.push(Found { coming: false, busy: false, ..s.found.clone() })
+    if s.finds.len() > 24 { s.finds.drop_front(1) }
 }
 
 // Playing
@@ -637,6 +683,10 @@ fn State.skip(mut s: State, asked: bool, mut cmds: ui.Cmds<Msg>) {
         let .Some(e) = s.queue.next(asked) else {
             s.play.on = false
             s.play.loading = false
+            s.play.at_ms = 0
+            // The player knows no song any more: Play begins this one anew.
+            s.playing = 0
+            s.ready = .None
             s.orders.push(.Stop)
             return
         }
@@ -780,7 +830,8 @@ priv fn State.play_list(mut s: State, uri: str, at: Option<u64>, mixed: bool, mu
     }
     s.when_here = .None
     s.lib.played(uri, s.today_ms)
-    if mixed { s.queue.shuffle = true }
+    // Another song of what plays leaves it as it is; another list brings its own setting.
+    if mixed { s.queue.shuffle = true } else if s.queue.from != uri { s.queue.shuffle = s.shuffled.contains(uri) }
     s.queue.start(uri, name, songs, from)
     if s.queue.now is .Some(e) {
         // From the start of a list the first song that can be played begins; a chosen one says why it can't.
@@ -884,9 +935,13 @@ priv fn State.edge_roll(s: State) -> f32 {
 }
 
 priv fn State.drag_to(mut s: State, x: f32, y: f32) {
-    if s.drag is .Some(d) {
-        let live = d.live || (x - d.x0).abs() + (y - d.y0).abs() > DRAG_FROM && (!d.songs.is_empty() || !d.list.is_empty())
-        s.drag = .Some(Drag { x, y, live, ..d.clone() })
+    let held = std.mem.replace(mut s.drag, .None)
+    if move held is .Some(d) {
+        d.live = d.live || (x - d.x0).abs() + (y - d.y0).abs() > DRAG_FROM && (!d.songs.is_empty() || !d.list.is_empty())
+        d.x = x
+        d.y = y
+        if d.live { s.lit = .None }
+        s.drag = .Some(d)
     }
 }
 
@@ -907,6 +962,11 @@ priv fn State.let_go(mut s: State, x: f32, y: f32, mut cmds: ui.Cmds<Msg>) {
             }
         }
         .Line(_) => if d.clicks >= 2 { s.open(d.on, mut cmds) }
+        // The first press has opened it, the second plays it. What plays already isn't begun again.
+        .Side(i) if d.clicks == 2 => if i < s.lib.side.len() && !s.lib.side[i].folder {
+            let uri = s.lib.side[i].uri.clone()
+            if s.queue.from != uri || (s.play.song is .None) { s.play_list(uri, .None, false, mut cmds) } else if !s.play.on { s.toggle(mut cmds) }
+        }
         _ => if d.clicks == 1 { s.open(d.on, mut cmds) }
     }
 }
@@ -946,6 +1006,7 @@ priv fn State.open(mut s: State, on: Spot, mut cmds: ui.Cmds<Msg>) {
             if s.place is .Search {
                 let all = s.found.songs.clone()
                 s.remember_search()
+                if s.queue.from != "search" { s.queue.shuffle = false }
                 s.queue.start("search", "", all, .Some(i))
                 if s.queue.now is .Some(e) { s.start(e, mut cmds) }
             } else if s.open_list() is .Some(l) {
@@ -1027,7 +1088,7 @@ priv fn State.right_click(mut s: State, move on: Spot, x: f32, y: f32) {
             } else {
                 items.push(Choice { label: if have { "Remove from your library" } else { "Add to your library" }, symbol: if have { "minus.circle" } else { "plus.circle" }, act: .Follow, line: true })
             }
-            if !(sort is .Artist) && !mine { items.push(Choice { label: "Start a radio", symbol: "dot.radiowaves.left.and.right", act: .Radio }) }
+            if !mine { items.push(Choice { label: "Start a radio", symbol: "dot.radiowaves.left.and.right", act: .Radio }) }
             if d.list.starts_with("spotify:") { items.push(Choice { label: "Copy the link", symbol: "link", act: .CopyLink }) }
             if mine { items.push(Choice { label: "Delete", symbol: "trash", act: .DeleteList, line: true, grave: true }) }
         }
@@ -1358,7 +1419,7 @@ priv fn State.dialog_ok(mut s: State, mut cmds: ui.Cmds<Msg>) {
             if s.place.key() == list { s.go(.Home) }
             s.change(.Leave { list }, "Deleted $name", mut cmds)
         }
-        .Keys | .Credits => {}
+        .Keys | .Credits | .Life => {}
     }
 }
 

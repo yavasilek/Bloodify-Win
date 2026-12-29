@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   preview:
-    if: github.repository == 'yavasilek/bloodify'
+    if: github.repository == 'yavasilek/Bloodify-Win'
     runs-on: windows-2025
     timeout-minutes: 35
     steps:

@@ -37,7 +37,7 @@ static void *asker(void *unused) {
     struct sm_speaker_state st;
     while (!over) {
         sm_speaker_state(both, 0, &st);
-        SURE(st.queued <= both->mask + 1);
+        SURE(st.queued <= both->size);
     }
     return unused;
 }

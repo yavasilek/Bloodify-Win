@@ -213,21 +213,54 @@ fn read_credits(v: std.json.Value) -> Credits {
     out
 }
 
-/// The wide picture on top of an artist's page; "" when they have none, or Spotify's web player asks for it in a new way.
-pub fn Session.banner(mut s: Session, artist: Uri) -> str needs { World } {
-    let v = try { graph(mut s, "queryArtistOverview", "{\"uri\":\"$artist\",\"locale\":\"\",\"includePrerelease\":false,\"preReleaseV2\":false}", "reading an artist's picture")? } catch { e => {
-        Journal.note("no wide picture: ${e.message()}")
-        return ""
+/// What Spotify's web player shows of an artist besides their songs. All of it is empty when it asks in a new way.
+@derive(Eq)
+pub struct Overview {
+    /// The wide picture on top of the page; "" when they have none.
+    pub banner: str = ""
+    pub listeners: u64 = 0
+    /// Their life in plain text, a line for each paragraph.
+    pub bio: str = ""
+}
+
+pub fn Session.overview(mut s: Session, artist: Uri) -> Overview needs { World } {
+    let v = try { graph(mut s, "queryArtistOverview", "{\"uri\":\"$artist\",\"locale\":\"\",\"includePrerelease\":false,\"preReleaseV2\":false}", "reading about an artist")? } catch { e => {
+        Journal.note("nothing about the artist: ${e.message()}")
+        return Overview {}
     } }
-    let best = ""
+    read_overview(v)
+}
+fn read_overview(v: std.json.Value) -> Overview {
+    let out = Overview { listeners: number_at(v, "data/artistUnion/stats/monthlyListeners"), bio: plain(text_at(v, "data/artistUnion/profile/biography/text")) }
     let wide: u32 = 0
     for at in ["data/artistUnion/headerImage/data/sources", "data/artistUnion/visuals/headerImage/sources"] {
-        for c in pictures_at(v, at) { if best.is_empty() || c.width > wide {
-            best = c.url.clone()
+        for c in pictures_at(v, at) { if out.banner.is_empty() || c.width > wide {
+            out.banner = c.url.clone()
             wide = c.width
         } }
     }
-    best
+    out
+}
+
+/// HTML without its marks: `<br>` and the end of a paragraph are the end of a line.
+fn plain(html: str) -> str {
+    let out = ""
+    let parts = html.split("<")
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if i == 0 {
+            out = part.clone()
+            continue
+        }
+        let end = part.find(">") ?? continue
+        let mark = std.text.lower(part[0..end])
+        if mark.starts_with("br") || mark == "/p" { out = "$out\n" }
+        out = "$out${part[end + 1..part.len()]}"
+    }
+    for (a, b) in [("&quot;", "\""), ("&#39;", "'"), ("&#x27;", "'"), ("&#34;", "\""), ("&apos;", "'"), ("&nbsp;", " "), ("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&")] { out = out.replace(a, b) }
+    let lines: Vec<str> = []
+    for l in out.replace("\r", "\n").split("\n") { if !l.trim().is_empty() { lines.push(l.trim().clone()) } }
+    std.text.join(lines, "\n")
 }
 
 /// Artists whose listeners hear this one too. Spotify's record of the artist names them; when it does not, a named

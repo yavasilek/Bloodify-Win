@@ -15,6 +15,8 @@ priv const READ_AHEAD: u64 = 1_310_720
 priv const PIECE: u64 = 65_536
 /// So much stays behind the reader, for a short jump back.
 priv const KEEP_BEHIND: u64 = 2_097_152
+/// What the disk has is read from there when its turn comes, and doesn't stay.
+priv const DISK_AHEAD: u64 = 131_072
 
 @derive(Copy)
 priv struct Load { h: u64, from: u64, to: u64, got: u64 }
@@ -360,14 +362,15 @@ priv fn keep_bytes(mut g: Song, at: u64, fresh: [u8]) needs { Disk } {
     for i in at / PIECE..(at + fresh.len() + PIECE - 1) / PIECE { keep_from_memory(mut g, i) }
 }
 
-/// Gives back the pieces that lie too far from the reader. The first one stays, so that a song begins again at once.
+/// Gives back the pieces that lie too far from the reader, or are on the disk and not read soon. The first one stays, so that a song begins again at once.
 priv fn tidy(mut g: Song) {
     g.tidy_at = g.at / PIECE
     let low = if g.at > KEEP_BEHIND { (g.at - KEEP_BEHIND) / PIECE } else { 0 }
     // Loads on their way may reach a little further than `ahead`.
     let high = std.num.min(g.at + std.num.min(g.ahead, g.size) + 2 * LOAD_MOST, g.size)
     for i in 1..g.pieces.len() {
-        if g.pieces[i].is_empty() || (i >= low && i * PIECE < high) { continue }
+        let near = i * PIECE + PIECE > g.at && i * PIECE < g.at + DISK_AHEAD
+        if g.pieces[i].is_empty() || near || (i >= low && i * PIECE < high && !has_mark(g, i)) { continue }
         g.pieces[i] = []
         forget_span(mut g.have, i * PIECE, std.num.min((i + 1) * PIECE, g.size))
     }
@@ -478,7 +481,8 @@ pub fn Song.len(g: Song) -> u64 { g.size - g.skip }
 pub fn Song.position(g: Song) -> u64 { g.at - g.skip }
 /// How many bytes from here on are already there.
 pub fn Song.buffered(g: Song) -> u64 { ready_from(g, g.at) - g.at }
-/// How many bytes it takes up now: what `read_ahead` says, two megabytes behind the reader, and the beginning.
+/// How many bytes it takes up now: the beginning, and what is read soon. Of what the disk doesn't have also what
+/// `read_ahead` says, and two megabytes behind the reader.
 pub fn Song.held(g: Song) -> u64 {
     let n: u64 = 0
     for p in g.pieces { n += p.len() }
@@ -493,7 +497,7 @@ pub fn Song.read(mut g: Song, mut out: [u8]) -> Read needs { Web, Disk, Journal,
     // What the disk has needs no network.
     let taken: u64 = 0
     let want = ready_from(g, g.at)
-    while taken < 2 && want < std.num.min(g.at + std.num.min(g.ahead, g.size), g.size) && has_mark(g, want / PIECE) && disk_take(mut g, want / PIECE) {
+    while taken < 2 && want < std.num.min(g.at + DISK_AHEAD, g.size) && has_mark(g, want / PIECE) && disk_take(mut g, want / PIECE) {
         taken += 1
         want = ready_from(g, want)
     }

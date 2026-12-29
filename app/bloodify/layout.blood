@@ -155,6 +155,9 @@ pub fn State.on_artist(s: State) -> bool { if s.place is .List(u) { sort_of(u) i
 pub fn State.hero_h(s: State) -> f32 { if s.on_artist() { ARTIST_HERO } else { HERO } }
 /// What stands between an artist's songs and albums: the way to more popular songs, and to the liked ones.
 pub fn State.sees_more(s: State) -> bool { s.on_artist() && s.filter.is_empty() && (if s.open_list() is .Some(l) { l.rows.len() > 5 } else { false }) }
+/// A few lines about them, at the foot of the page.
+pub const LIFE_H: f32 = 62.0 + 72.0 + 40.0
+pub fn State.sees_life(s: State) -> bool { s.on_artist() && (if s.open_list() is .Some(l) { !l.about.is_empty() } else { false }) }
 pub fn State.sees_liked(s: State) -> bool { s.on_artist() && s.liked_here > 0 }
 
 /// The credits' lines, one under the other, and the room they have.
@@ -165,6 +168,14 @@ pub fn credits_h(ls: Vec<CreditLine>) -> f32 {
     h
 }
 pub fn State.credits_room(s: State) -> f32 { std.f32.min(std.f32.max(credits_h(s.credits.lines), 120.0), std.f32.max(s.h - 210.0, 160.0)) }
+
+/// Above what was found: the chips that narrow it to one kind.
+pub const FIND_HERO: f32 = TOP_H + 48.0
+/// The kind that what was found is narrowed to, unless it is the songs.
+pub fn State.found_shelf(s: State) -> Option<view Shelf> from { s } {
+    for i in 0..s.found.shelves.len() { if s.found.shelves[i].name == s.find_only { return s.found.shelves.get_view(i) } }
+    .None
+}
 
 /// The shelf the page shows all of.
 pub fn State.open_shelf(s: State) -> Option<view Shelf> from { s } {
@@ -179,7 +190,7 @@ pub fn State.open_list(s: State) -> Option<view List> from { s } {
 }
 
 pub fn State.row_count(s: State) -> u64 {
-    if s.place is .Search { return if s.found.whole { s.found.songs.len() } else { std.num.min(s.found.songs.len(), 5) } }
+    if s.place is .Search { return match s.find_only { "" => std.num.min(s.found.songs.len(), 5), "Songs" => s.found.songs.len(), _ => 0 } }
     if !s.filter.is_empty() { return s.matches.len() }
     if s.open_list() is .Some(l) { if s.on_artist() && !s.popular_all { std.num.min(l.rows.len(), 5) } else { l.rows.len() } } else { 0 }
 }
@@ -207,7 +218,13 @@ pub fn State.page(s: State) -> Page {
         .Home => Page { hero: s.home_hero(), shelves: [shelf_height(w, x.cards.len(), false) for x in s.home] }
         .Search => {
             if !s.found.trouble.is_empty() { return Page { hero: 420.0 } }
-            Page { hero: PAGE_TOP, head: if s.found.songs.is_empty() { 0.0 } else { 58.0 }, rows: s.row_count(), shelves: if s.found.whole { [] } else { [shelf_height(w, x.cards.len(), false) for x in s.found.shelves] } }
+            // One kind fills the page, each line of covers a block; else a few of each.
+            if !s.find_only.is_empty() {
+                let (k, size) = cards(w)
+                let n = if s.found_shelf() is .Some(x) { x.cards.len() } else { 0 }
+                return Page { hero: FIND_HERO + 16.0, rows: s.row_count(), shelves: [size + 74.0 for _ in 0..(n + k - 1) / k], end: if s.found.coming { 112.0 } else { 48.0 } }
+            }
+            Page { hero: FIND_HERO, head: if s.found.songs.is_empty() { 0.0 } else { 58.0 }, rows: s.row_count(), shelves: [shelf_height(w, x.cards.len(), false) for x in s.found.shelves] }
         }
         .Equalizer => Page { hero: 664.0 }
         // Each line of covers is a block, so that only those in view are made.
@@ -222,6 +239,7 @@ pub fn State.page(s: State) -> Page {
             if s.sees_more() { shelves.push(SEE_H) }
             if s.sees_liked() { shelves.push(LIKED_H) }
             if s.open_list() is .Some(l) { for x in l.shelves { shelves.push(shelf_height(w, x.cards.len(), false)) } }
+            if s.sees_life() { shelves.push(LIFE_H) }
             Page { hero: s.hero_h(), head: if s.open_list() is .None { 0.0 } else if s.on_artist() { POPULAR_H } else { HEAD }, rows: s.row_count(), shelves }
         }
     }
@@ -265,8 +283,9 @@ pub fn State.spot_at(s: State, x: f32, y: f32) -> Spot {
     if x < s.side_w() { return if s.side_at(x, y) is .Some((k, _)) && k < s.shelf.len() { .Side(s.shelf[k].i) } else { .Nothing } }
     if s.right_w() > 0.0 && x > s.w - s.right_w() {
         if !(s.right is .Queue) { return .Nothing }
-        for (own, those) in [(true, s.queue.mine.clone()), (false, s.queue.rest.clone())] {
+        for own in [true, false] {
             let z = y + s.right_scroll - s.line_top(own)
+            let those = if own { s.queue.mine.view_of() } else { s.queue.rest.view_of() }
             if z >= 0.0 && z / LINE_ROW < those.len().to_f32() { return .Line(those[(z / LINE_ROW).to_u64()].key) }
         }
         return .Nothing

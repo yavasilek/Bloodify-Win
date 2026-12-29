@@ -60,6 +60,8 @@ pub enum Msg {
     RollEnd(u64)
     Press { on: Spot, x: f32, y: f32, clicks: u32, mods: ui.Mods }
     DragTo { x: f32, y: f32 }
+    /// The pointer came to another row of the page, or left them all.
+    RowOver(Option<u64>)
     LetGo { x: f32, y: f32 }
     DragOff
     /// What is dragged is held at the edge of a list, which rolls on.
@@ -101,6 +103,8 @@ pub enum Msg {
     TipCold(u64)
     Mute
     Shuffle
+    /// For one list, whenever it is played; `Shuffle` is only for what plays now.
+    ShuffleList(str)
     Repeat
     Like(u32)
     LikeNow
@@ -132,6 +136,9 @@ pub enum Msg {
     CreditsRoll(f32)
     PaletteText(str)
     PaletteMove(bool)
+    AskedMove(bool)
+    Life
+    AskedPick
     PalettePick(u64)
     Query(str)
     Filter(str)
@@ -164,7 +171,8 @@ pub enum Msg {
     PlaySong(u32)
     SearchFor(str)
     /// Shows all songs that were found, or the first ones again.
-    FoundWhole
+    /// Only this kind of what was found, "" for all.
+    FindOnly(str)
     Hush(u64)
     Line(u64)
     SignIn
@@ -230,6 +238,8 @@ pub enum Dialog {
     Keys
     /// Who made a song; what is known of it is in `credits`.
     Credits
+    /// About the artist whose page is open.
+    Life
 }
 
 /// The credits of the song `uri`; no lines and no `trouble` while they are on their way.
@@ -285,8 +295,10 @@ pub struct Found {
     pub shelves: Vec<Shelf> = []
     pub busy: bool = false
     pub trouble: str = ""
-    /// Every song of the answer, not only the first ones.
-    pub whole: bool = false
+    /// How far of each kind Spotify was asked, whether there is more, and whether that is on its way.
+    pub to: u64 = 0
+    pub more: bool = false
+    pub coming: bool = false
 }
 
 @derive(bind.Pack)
@@ -431,7 +443,13 @@ pub struct State {
     pub query: str = ""
     /// The keyboard is in the search field, and nothing is written there yet: what was searched before shows.
     pub asking: bool = false
+    /// The one of them the arrow keys stand on.
+    pub asked: Option<u64> = .None
     pub found: Found = Found {}
+    /// The kind that the results are narrowed to, "" for all of them.
+    pub find_only: str = ""
+    /// The last searches, for whoever comes back to one.
+    pub finds: Vec<Found> = []
     /// Searches from which something was opened, the last first.
     pub searches: Vec<str> = []
     /// A list that could not be read, and why.
@@ -443,6 +461,8 @@ pub struct State {
     pub matches: Vec<u64> = []
     /// How each list is sorted, where it isn't in its own order.
     pub sorts: Map<str, Sorted> = Map.new()
+    /// The lists that are played shuffled.
+    pub shuffled: Set<str> = Set.new()
     /// The rows of the open list in that order; none while it shows its own.
     pub order: Vec<u32> = []
     pub sel: Set<str> = Set.new()
@@ -518,6 +538,8 @@ pub struct State {
     pub went: [u64; 4] = [0, 0, 0, 0]
     /// Bytes of songs on the disk, once they were asked for.
     pub kept: Option<u64> = .None
+    /// The row of the page under the pointer, as the page's list last heard it.
+    pub lit: Option<u64> = .None
     /// Goes up with everything that happens and may be worth writing down.
     pub stirs: u64 = 0
     /// While the wheel turns, and a moment longer. `roll` counts the times, `rolled` the turns.
@@ -547,7 +569,8 @@ pub enum Ask {
     List(str)
     /// More of an artist's shelf than their page asks for.
     Shelf { of: str, name: str }
-    Find { text: str }
+    /// `count` of each kind, from `from` on.
+    Find { text: str, from: u64, count: u64 }
     Words(str)
     Credits(str)
     Change { ticket: u64, edit: Edit, songs: Vec<str> }
@@ -578,7 +601,7 @@ pub enum News {
     ListFailed { uri: str, why: str }
     Shelf { of: str, shelf: Shelf }
     Home { recent: Vec<Card>, shelves: Vec<Shelf> }
-    Found { text: str, songs: Vec<Song>, shelves: Vec<Shelf>, trouble: str }
+    Found { text: str, from: u64, songs: Vec<Song>, shelves: Vec<Shelf>, more: bool, trouble: str }
     Words { uri: str, words: Words }
     Credits { uri: str, lines: Vec<CreditLine>, trouble: str }
     /// The change is made. `marks` are ours and Spotify's for each new row; `made` is ours and Spotify's address of a new list.

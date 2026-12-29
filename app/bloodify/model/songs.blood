@@ -23,19 +23,20 @@ pub fn Song.is_local(s: Song) -> bool { s.uri.starts_with("file:") }
 
 pub struct Songs {
     priv all: Vec<Song> = []
-    priv at: Map<str, u32> = Map.new()
+    /// Their places, by the number made of their address.
+    priv at: Map<u64, u32> = Map.new()
     /// How many of them are not forgotten.
     priv known: u64 = 0
 }
 
 /// Keeps `s`, in place of what was known of it, and answers its number.
 pub fn Songs.put(mut t: Songs, move s: Song) -> u32 {
-    if t.at.get_cloned(s.uri) is .Some(had) {
+    if t.at.get_cloned(number_of(s.uri)) is .Some(had) {
         t.all[had.to_u64()] = s
         return had
     }
     let n = t.all.len().to_u32()
-    t.at.insert(s.uri.clone(), n)
+    t.at.insert(number_of(s.uri), n)
     t.all.push(s)
     t.known += 1
     n
@@ -50,7 +51,7 @@ pub fn Songs.keep(mut t: Songs, used: Set<u32>) -> Vec<str> {
     for i in 0..t.all.len() {
         if t.all[i].uri.is_empty() || used.contains(i.to_u32()) { continue }
         let uri = t.all[i].uri.clone()
-        let _ = t.at.remove(uri)
+        let _ = t.at.remove(number_of(uri))
         t.all[i] = Song { uri: "" }
         gone.push(uri)
     }
@@ -59,7 +60,7 @@ pub fn Songs.keep(mut t: Songs, used: Set<u32>) -> Vec<str> {
 }
 
 pub fn Songs.get(t: Songs, n: u32) -> view Song from { t } { t.all[n.to_u64()] }
-pub fn Songs.find(t: Songs, uri: str) -> Option<u32> { t.at.get_cloned(uri) }
+pub fn Songs.find(t: Songs, uri: str) -> Option<u32> { t.at.get_cloned(number_of(uri)) }
 pub fn Songs.len(t: Songs) -> u64 { t.all.len() }
 
 /// One row of a list. `mark` is what tells it from another row with the same song.
@@ -100,12 +101,15 @@ pub struct List {
     pub name: str = ""
     pub by: str = ""
     pub by_uri: str = ""
+    /// What a playlist says of itself, or an artist's life.
     pub about: str = ""
     /// A year and a kind, for an album.
     pub note: str = ""
     pub cover: str = ""
     /// The wide picture of an artist; "" as long as nobody knows, "none" when there is none.
     pub banner: str = ""
+    /// How many heard an artist in the last month; 0 when nobody knows.
+    pub listeners: u64 = 0
     /// The playlist has no picture of its own: `cover` is made of its songs.
     pub made: bool = false
     pub rows: Vec<Row> = []

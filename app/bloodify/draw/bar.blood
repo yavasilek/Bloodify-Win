@@ -127,7 +127,10 @@ fn draw_parts(mut v: ui.View<Msg>, look: Look, s: State, side: f32) {
     v.row("parts", ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: 0.0, top: 12.0, right: 0.0, bottom: 0.0 } }) { v =>
         v.row("now", ui.Box { w: px(side), gap: 14.0, align: .Center, pad: ui.Insets { left: 16.0, top: 0.0, right: 12.0, bottom: 0.0 } }) { v =>
             if s.song_now() is .Some(song) {
-                cover(mut v, look, "c", song.cover, song.album, 56.0, 6.0)
+                v.stack("art", ui.Box { w: px(56.0), h: px(56.0) }) { v =>
+                    v.on_click(.Act(.Album))
+                    cover(mut v, look, "c", song.cover, song.album, 56.0, 6.0)
+                }
                 v.col("w", ui.Box { w: .Hug, max_w: std.f32.max(side - if s.slim() { 134.0 } else { 190.0 }, 60.0) }) { v =>
                     words_button(mut v, "t", song.name, type_of(16.0, MEDIUM, TEXT), .Act(.Album))
                     if s.play.loading && s.play.waited >= WAIT_LONG && !song.uri.starts_with("file:") {
@@ -140,7 +143,7 @@ fn draw_parts(mut v: ui.View<Msg>, look: Look, s: State, side: f32) {
                 }
                 let on = if s.play.song is .Some(n) { s.lib.liked.contains(n) } else { false }
                 heart(mut v, look, s, "like", on, 36.0, 20.0, .LikeNow)
-                if !s.slim() { icon(mut v, s.way(), "add", "plus.circle", "Add to playlist", 36.0, 19.0, DIM, .Adder { songs: [s.play.song ?? 0], x: side - 60.0, y: s.h - BAR_H }) }
+                if !s.slim() { plus(mut v, look, s, "add", "Add to playlist", 36.0, 20.0, .Adder { songs: [s.play.song ?? 0], x: side - 60.0, y: s.h - BAR_H }) }
             } else {
                 line(mut v, "none", "Nothing plays yet", .Fill, type_of(14.5, REGULAR, FAINT))
             }

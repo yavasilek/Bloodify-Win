@@ -241,10 +241,8 @@ priv fn ask_many(mut s: Session, all: Vec<Ask>) -> Vec<Vec<u8>> needs { World } 
             }
             if running.is_empty() { continue }
             let (which, h) = running[0]
-            while Web.going(h) is .Running { Web.wait(h, 1000) }
+            let body = whole_body(h)
             let status = Web.status(h)
-            let body: Vec<u8> = []
-            while Web.take(h, mut body, std.u64.MAX) > 0 {}
             let whole = Web.going(h) is .Done
             Web.drop(h)
             running = running.slice(1, running.len())

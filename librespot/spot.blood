@@ -391,8 +391,10 @@ priv fn browse(o: Order, mut s: librespot.Session) -> bool needs { librespot.Wor
             let u = librespot.Uri.parse(o.words[0])?
             let a = s.artist(u)?
             say(a.name)?
-            let wide = s.banner(u)
-            if !wide.is_empty() { say("Its picture: $wide")? }
+            let o = s.overview(u)
+            if !o.banner.is_empty() { say("Its picture: ${o.banner}")? }
+            say("${o.listeners} monthly listeners")?
+            say(o.bio)?
             songs_of(mut s, a.popular)?
             shelf("Albums", s.cards(a.albums)?, 100)?
             shelf("Singles and EPs", s.cards(a.singles)?, 20)?

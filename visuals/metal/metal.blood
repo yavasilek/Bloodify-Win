@@ -115,6 +115,8 @@ pub struct Stage {
     priv blurs: bool
     /// Seconds the GPU took for a pixel lately, 0 for a visual that has not drawn yet.
     priv each: f64
+    /// And how much of that it takes to show it.
+    priv showing: f64
     /// The most GPU seconds one picture may take; past it `draw` fails.
     pub limit: f64
     /// Leaves the GPU alone after each picture for half the time it took. For work nobody watches live.
@@ -187,7 +189,7 @@ pub fn Stage.open(v: visuals.Visual, width: u64, height: u64) -> Stage needs { M
     let b = behind(device, v, width, height)?
     let out = texture(device, BGRA, width, height, false, 5, 0)?
     let .Some(sound) = Mtl.buffer(device, visuals.PACKED * 4, 0) else { fail NoStage { why: "no room for the sound" } }
-    let s = Stage { width, height, device, queue: Mtl.queue(device), draws, shows, pictures: [a, b], keeps: v.keeps(), turn: 0, out, count: 0, heard: [], sound, blurs: v.blurs(), each: 0.0, limit: 0.25, gentle: false }
+    let s = Stage { width, height, device, queue: Mtl.queue(device), draws, shows, pictures: [a, b], keeps: v.keeps(), turn: 0, out, count: 0, heard: [], sound, blurs: v.blurs(), each: 0.0, showing: 0.0, limit: 0.25, gentle: false }
     s.blacken()
     s
 }
@@ -268,6 +270,7 @@ pub fn Stage.change(mut s: Stage, v: visuals.Visual) needs { Mtl } fails { NoSta
     }
     s.blurs = v.blurs()
     s.each = 0.0
+    s.showing = 0.0
 }
 
 priv fn onto(t: Thing, load: u64) -> Thing needs { Mtl } {
@@ -297,9 +300,8 @@ priv fn Stage.blacken(mut s: Stage) needs { Mtl } {
 @derive(Copy)
 priv struct Load { priv next: Thing, priv last: Thing, priv heard: Thing }
 
-/// Draws the piece `t` of the next picture and waits. Answers the seconds the GPU took.
-priv fn Stage.piece(mut s: Stage, l: Load, frame: [u8], params: [u8], t: Tile) -> f64 needs { Mtl } fails { NoStage } {
-    let commands = Mtl.commands(s.queue)
+/// Adds the piece `t` of the next picture to `commands`.
+priv fn Stage.paint(s: Stage, commands: Thing, l: Load, frame: [u8], params: [u8], t: Tile) needs { Mtl } {
     // 1 keeps what the other pieces drew.
     let e = Mtl.encoder(commands, onto(l.next, 1))
     Mtl.set_pipeline(e, s.draws)
@@ -310,6 +312,12 @@ priv fn Stage.piece(mut s: Stage, l: Load, frame: [u8], params: [u8], t: Tile) -
     Mtl.only(e, move Tile { x: t.x, y: t.y, w: t.w, h: t.h })
     Mtl.draw(e, 3, 0, 3)
     Mtl.end(e)
+}
+
+/// Draws the piece `t` of the next picture and waits. Answers the seconds the GPU took.
+priv fn Stage.piece(mut s: Stage, l: Load, frame: [u8], params: [u8], t: Tile) -> f64 needs { Mtl } fails { NoStage } {
+    let commands = Mtl.commands(s.queue)
+    s.paint(commands, l, frame, params, t)
     Mtl.commit(commands)
     Mtl.wait(commands)
     let took = Mtl.ended(commands) - Mtl.started(commands)
@@ -362,8 +370,12 @@ pub fn Stage.draw(mut s: Stage, ear: visuals.Ear, params: [u8], time: f32, targe
     let area = (s.width * s.height).to_f64()
     if s.each == 0.0 || s.each * area > s.limit { s.try_out(l, frame, params)? }
     let took: f64 = 0.0
-    if s.each * area <= WHOLE {
-        took = s.piece(l, frame, params, Tile { x: 0, y: 0, w: s.width, h: s.height })?
+    // One piece goes along with what shows it: the GPU is asked once, not twice. Now and then they go apart, to know what each
+    // takes.
+    let whole = Tile { x: 0, y: 0, w: s.width, h: s.height }
+    let at_once = s.each * area <= WHOLE && s.showing > 0.0 && s.count % 16 != 0
+    if at_once {} else if s.each * area <= WHOLE {
+        took = s.piece(l, frame, params, whole)?
         s.each = std.f64.max(took / area, s.each * 0.9)
     } else {
         let y: u64 = 0
@@ -389,6 +401,7 @@ pub fn Stage.draw(mut s: Stage, ear: visuals.Ear, params: [u8], time: f32, targe
     }
 
     let commands = Mtl.commands(s.queue)
+    if at_once { s.paint(commands, l, frame, params, whole) }
     if s.blurs {
         let blit = Mtl.blit(commands)
         Mtl.mips(blit, l.next)
@@ -406,7 +419,12 @@ pub fn Stage.draw(mut s: Stage, ear: visuals.Ear, params: [u8], time: f32, targe
     Mtl.wait(commands)
     s.count += 1
     s.turn += 1
-    took += Mtl.ended(commands) - Mtl.started(commands)
+    let last = Mtl.ended(commands) - Mtl.started(commands)
+    if at_once {
+        if last > TOO_LONG { fail s.too_slow(last / area) }
+        s.each = std.f64.max(std.f64.max(last / area - s.showing, 0.0), s.each * 0.9)
+    } else { s.showing = last / area }
+    took += last
     if s.gentle { let _ = Mtl.nap(std.num.clamp((took * 500000.0).to_u32(), 100, 50000)) }
     took
 }

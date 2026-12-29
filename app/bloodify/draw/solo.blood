@@ -75,7 +75,7 @@ fn State.solo_on_(mut s: State, m: Msg, mut cmds: ui.Cmds<Msg>) {
             }
             s.solo = SoloView {}
             s.solo_asks.push(.Forget)
-            s.say("Spotify's player is removed from this Mac", .Plain, mut cmds)
+            s.say("Soloist is removed from this Mac", .Plain, mut cmds)
         }
         .SoloWaited => s.solo.waited += 1
         _ => {}
@@ -107,7 +107,7 @@ priv fn State.solo_ready(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.halt = .None
     if s.solo.open {
         s.solo.open = false
-        s.say(if s.solo.settled is .No { "Playing through Spotify's player, without visualizers and equalizer" } else { "Playing through Spotify's player" }, .Plain, mut cmds)
+        s.say(if s.solo.settled is .No { "Playing through Soloist, without visualizers and equalizer" } else { "Playing through Soloist" }, .Plain, mut cmds)
     }
     if s.play.song is .Some(_) && !s.play.on && s.queue.now is .Some(e) { s.start_at(e, s.play.at_ms, mut cmds) }
 }
@@ -155,10 +155,10 @@ fn draw_solo(mut v: ui.View<Msg>, look: Look, s: State) {
     let h: f32 = 366.0
     let step = s.solo_step()
     let (nth, title, text, button): (u64, str, str, str) = match step {
-        .Key => (0, if s.solo.found { "Found your key" } else { "Get your key" }, if s.solo.found { "It was on your clipboard. It goes into this Mac's Keychain." } else { "Songs will play through Soloist, Spotify's own small player. It needs a free key: make one on Spotify's page and copy it." }, if s.solo.text.trim().is_empty() { "Open Spotify's page" } else { "Go on" })
+        .Key => (0, if s.solo.found { "Found your key" } else { "Get your key" }, if s.solo.found { "It was on your clipboard. It goes into this Mac's Keychain." } else { "Soloist, a small helper from Spotify, plays the songs. It needs a free key: make one on Spotify's page and copy it." }, if s.solo.text.trim().is_empty() { "Open Spotify's page" } else { "Go on" })
         .Fetch => (0, if s.solo.state is .Fetching { .. } { "Downloading from Spotify" } else { "Starting" }, "Nothing to do. It goes on by itself.", "")
-        .Pair => (1, "Choose Bloodify in Spotify", "Open Spotify on your phone or Mac and play something. Then pick \"Bloodify\" in its list of devices.\nOnly this once.", "")
-        .Hear | .Done => (2, "Keep the visualizers and the equalizer", "For these Bloodify has to hear Spotify's player. macOS calls that System Audio Recording and asks you now.\nOnly Spotify's player is heard, and nothing is recorded.", if s.solo.hears is .Asking { "macOS is asking…" } else { "Allow" })
+        .Pair => (1, "Choose Bloodify in Spotify", "Open Spotify, the app or the web player, and play something. Then pick \"Bloodify\" in its list of devices.\nOnly this once.", "")
+        .Hear | .Done => (2, "Keep the visualizers and the equalizer", "For these Bloodify has to hear Soloist. macOS calls that System Audio Recording and asks you now.\nOnly Soloist is heard, and nothing is recorded.", if s.solo.hears is .Asking { "macOS is asking…" } else { "Allow" })
         .Bad => (0, "That didn't work", if s.solo.state is .Failed(t) { t.clone() } else { "" }, "Try again")
     }
     float(mut v, "solo", (s.w - w) * 0.5, (s.h - h) * 0.42, w, h) { v =>
@@ -207,7 +207,7 @@ fn draw_solo(mut v: ui.View<Msg>, look: Look, s: State) {
 fn draw_solo_row(mut v: ui.View<Msg>, s: State) {
     let quiet = type_of(14.5, MEDIUM, DIM)
     v.row("solo", ui.Box { h: px(68.0), gap: 16.0, align: .Center }) { v =>
-        setting(mut v, "s", "Spotify's player", if !s.solo.begun { "Plays through Spotify's Soloist, for accounts that can't play here" } else if !s.solo.done { "Not finished yet" } else if s.solo.on { if s.solo.settled is .No { "In use, without visualizers and equalizer" } else { "In use" } } else { "Ready. Bloodify's own player is in use" })
+        setting(mut v, "s", "Soloist", if !s.solo.begun { "A small helper from Spotify, for accounts that can't play here" } else if !s.solo.done { "Not finished yet" } else if s.solo.on { if s.solo.settled is .No { "In use, without visualizers and equalizer" } else { "In use" } } else { "Ready. Bloodify's own player is in use" })
         if s.solo.begun {
             words_button(mut v, "gone", "Remove", quiet, .SoloRemove)
             if s.solo.done { words_button(mut v, "key", "New key", quiet, .SoloRekey) }

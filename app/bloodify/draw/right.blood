@@ -33,7 +33,7 @@ fn draw_now(mut v: ui.View<Msg>, look: Look, s: State, w: f32) {
             }
             let on = if s.play.song is .Some(n) { s.lib.liked.contains(n) } else { false }
             heart(mut v, look, s, "like", on, 42.0, 24.0, .LikeNow)
-            icon(mut v, s.way(), "add", "plus.circle", "Add to playlist", 42.0, 22.0, DIM, .Adder { songs: [s.play.song ?? 0], x: s.w - s.right_w(), y: s.h * 0.5 })
+            plus(mut v, look, s, "add", "Add to playlist", 42.0, 24.0, .Adder { songs: [s.play.song ?? 0], x: s.w - s.right_w(), y: s.h * 0.5 })
         }
         gap(mut v, "g2", 16.0)
         if s.words is .Timed(vs) {

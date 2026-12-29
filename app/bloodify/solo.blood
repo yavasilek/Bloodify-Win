@@ -55,6 +55,9 @@ priv linear struct Solo {
     next: Option<(u64, str)>
     queued: str = ""
     stale: Vec<str>
+    /// The song that is passed over just now, and since when: it is told of more than once.
+    passed: str = ""
+    passed_at: u64 = 0
     nth: u64 = 0
     turn: u64 = 1_000_000_000_000
 }
@@ -106,10 +109,7 @@ priv fn Solo.hear(mut p: Solo, ring: std.sync.Mutex<Ring>) needs { SoloWorld } {
     if (p.tap is .None) || (p.speaker is .None) { p.unhear() }
     if p.speaker is .Some(x) { if p.on { x.resume() } }
     p.turn += 1
-    ring.with { mut r =>
-        r.end = 0
-        r.turn = p.turn
-    }
+    ring.with { mut r => r.anew(p.turn) }
     p.level()
 }
 
@@ -204,12 +204,16 @@ priv fn Solo.heard_of(mut p: Solo, n: soloist.Now, told: std.sync.Channel<Told>)
         let _ = told.try_send(.Started { ticket: p.ticket, ms: (std.sys.Clock.now() - p.asked) / 1_000_000 })
         return
     }
-    if !n.uri.is_empty() && n.uri != p.real {
-        if p.stale.find_index({ x => x == n.uri }) is .Some(i) {
-            let _ = p.stale.remove(i) ?? ""
+    if !n.uri.is_empty() && (n.uri != p.real || p.is_again(n)) {
+        let t = std.sys.Clock.now()
+        if n.uri == p.passed && t - p.passed_at < PASSING { return }
+        if left_over(n.uri, p.queued, p.stale) {
+            p.passed = n.uri.clone()
+            p.passed_at = t
             p.s.next()
             return
         }
+        p.passed = ""
         if p.next is .Some((ticket, uri)) && uri == p.queued {
             p.ticket = ticket
             p.uri = uri.clone()
@@ -218,14 +222,17 @@ priv fn Solo.heard_of(mut p: Solo, n: soloist.Now, told: std.sync.Channel<Told>)
             p.sought = .None
             p.next = .None
             p.queued = ""
+            p.stale = []
             let _ = told.try_send(.Followed(p.ticket))
         } else {
             // It went on by itself, to something nobody chose.
+            if !p.queued.is_empty() && n.uri != p.queued { p.stale.push(p.queued.clone()) }
             p.queued = ""
             p.over(told)
         }
         return
     }
+    p.passed = ""
     if n.status is .Idle && p.on {
         p.over(told)
         return
@@ -247,6 +254,33 @@ priv fn Solo.heard_of(mut p: Solo, n: soloist.Now, told: std.sync.Channel<Told>)
         let _ = told.try_send(.Thin(thin))
     }
 }
+
+/// So long a song that is passed over may take to go. One that is still there then lies in the queue twice.
+priv const PASSING: u64 = 1_500_000_000
+
+/// Whether the song that has just ended has begun once more, because it lay in Soloist's queue too: it was handed over, and
+/// then somebody pressed Next. Or it repeats.
+priv fn Solo.is_again(p: Solo, n: soloist.Now) -> bool {
+    if !p.passed.is_empty() { return left_over(n.uri, p.queued, p.stale) }
+    (p.sought is .None) && n.ms > 0 && p.from_ms + 5000 > n.ms && n.at_ms < 1000 && (n.uri == p.queued || p.stale.contains(n.uri))
+}
+
+/// What lies in Soloist's queue before ours, `queued`. Spotify keeps that queue, also when Bloodify was closed meanwhile and
+/// knows nothing of it any more. A short queue without ours tells nothing: ours may be in it under another address. Of a
+/// long one Soloist tells only the first ten.
+fn ahead(queued: str, line: Vec<soloist.Entry>) -> Vec<str> {
+    let all: Vec<str> = []
+    if queued.is_empty() { return all }
+    for e in line {
+        if e.uri == queued { return all }
+        if e.queued { all.push(e.uri.clone()) }
+    }
+    if all.len() >= 10 { all } else { [] }
+}
+
+/// Whether `uri`, which has begun, is to be passed over. One that nobody knows is ours: Spotify may put another edition in its
+/// place, under another address.
+fn left_over(uri: str, queued: str, stale: Vec<str>) -> bool { uri != queued && stale.contains(uri) }
 
 priv fn Solo.over(mut p: Solo, told: std.sync.Channel<Told>) needs { SoloWorld } {
     p.begun = false
@@ -287,8 +321,16 @@ priv fn Solo.look(mut p: Solo, news: std.sync.Channel<News>, told: std.sync.Chan
             }
             .Now(n) => p.heard_of(n, told)
             .Refused(why) => if !p.begun && !p.uri.is_empty() && p.on { let _ = told.try_send(.Failed { ticket: p.ticket, why: why.clone(), passing: true, refused: .No }) }
-            .Queue(_) | .Missed(_) => {}
+            .Queue(q) => {
+                // Kept until ours begins: Soloist tells of the queue and of the song one after the other, in no sure order.
+                for uri in ahead(p.queued, q) { if !p.stale.contains(uri) { p.stale.push(uri.clone()) } }
+            }
+            .Missed(_) => {}
         }
+    }
+    if !p.passed.is_empty() && std.sys.Clock.now() - p.passed_at > PASSING {
+        let n = p.s.now()
+        p.heard_of(n, told)
     }
     if p.s.is_debug() && std.sys.Clock.now() - p.told_at > 1_000_000_000 {
         p.told_at = std.sys.Clock.now()
@@ -321,7 +363,10 @@ priv fn Solo.look(mut p: Solo, news: std.sync.Channel<News>, told: std.sync.Chan
     let (deaf, gone) = (false, false)
     let tap = std.mem.replace(mut p.tap, .None)
     if move tap is .Some(t) { if p.speaker is .Some(x) {
-        t.flow(x, mut p.eq, mut p.block)
+        if t.flow(x, mut p.eq, mut p.block) {
+            p.turn += 1
+            ring.with { mut r => r.anew(p.turn) }
+        }
         if !p.block.is_empty() { ring.with { mut r => r.add(p.block) } }
         let t_now = std.sys.Clock.now()
         if !p.begun || !p.on || p.thin { p.still = t_now }

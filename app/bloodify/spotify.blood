@@ -22,7 +22,7 @@ struct Desk {
     config: librespot.Config
     pending: Vec<ToLibrary> = []
     /// Everything read about songs so far.
-    songs: Map<str, Song> = Map.new()
+    songs: Known = Known {}
     /// The playlists that were opened, as Spotify has them.
     lists: Map<str, librespot.Playlist> = Map.new()
     /// The lists that the window has in full.
@@ -43,11 +43,34 @@ struct Desk {
     /// Whether it is still to be found out if this account gets song keys: the songs asked for, how many Spotify refused, and
     /// since when an answer is due.
     trying: bool = false
-    /// The wide pictures of artists.
-    banners: Map<str, str> = Map.new()
+    /// What was read about artists.
+    overviews: Map<str, librespot.Overview> = Map.new()
     tried: Vec<str> = []
     refusals: u64 = 0
     try_since: u64 = 0
+    /// The searches that are under way, the last asked for last; one that waits for its turn, and when the last began.
+    finding: Vec<librespot.Finding> = []
+    find_next: Option<(str, u64, u64)> = .None
+    find_at: u64 = 0
+}
+
+/// Songs, each packed into one piece and found by the number made of its address. The window has them too, and here they are
+/// only looked at when a list is told: so they take a third of what they would take as they are.
+struct Known { priv all: Map<u64, Vec<u8>> = Map.new() }
+fn Known.has(k: Known, uri: str) -> bool { k.all.contains(number_of(uri)) }
+fn Known.put(mut k: Known, uri: str, x: Song) {
+    let out: buf<u8> = std.buf.new<u8>()
+    x.pack(mut out)
+    k.all.insert(number_of(uri), Vec { items: out })
+}
+fn Known.get(k: Known, uri: str) -> Option<Song> { if k.all.get_view(number_of(uri)) is .Some(b) { unpacked(b.view_of()) } else { .None } }
+fn Known.drop(mut k: Known, uri: str) { let _ = k.all.remove(number_of(uri)) }
+priv fn unpacked(b: [u8]) -> Option<Song> {
+    try {
+        let r = bind.reader_with_limit(b, 1_000_000)?
+        let x: Song = bind.Pack.unpack(b, mut r)?
+        .Some(x)
+    } catch { std.Malformed => .None, bind.TooLarge => .None }
 }
 
 /// What a playlist holds, as numbers made of its songs' addresses; `day` is when something was last added.
@@ -194,6 +217,7 @@ priv fn Desk.serve(mut d: Desk, mut s: librespot.Session, inbox: std.sync.Channe
     s.listen()
     d.pending.push(.Ask(.Library))
     let ticked = std.sys.Clock.now()
+    defer d.no_finding()
     loop {
         // Everything that waits, without waiting.
         loop {
@@ -230,6 +254,14 @@ priv fn Desk.serve(mut d: Desk, mut s: librespot.Session, inbox: std.sync.Channe
                 .Quit => {}
             }
             wake()
+            continue
+        }
+        if d.find_next is .Some(_) || !d.finding.is_empty() {
+            d.find_on(mut s, news)
+            if news.len() > 0 { wake() }
+            let m = inbox.recv_timeout(8_000_000)
+            if m is .Err(.Closed) { return .Quit }
+            if move std.Result.ok(move m) is .Some(x) { d.pending.push(x) }
             continue
         }
         if d.jobs.len() > 0 {
@@ -290,8 +322,8 @@ priv fn Desk.try_keys(mut d: Desk, mut s: librespot.Session, news: std.sync.Chan
     }
     if !d.trying { return }
     let next = ""
-    for u in d.songs.keys_view() { if u.starts_with("spotify:track:") && !d.tried.contains(u) && d.songs.get_view(u) is .Some(x) && x.blocked.is_empty() {
-        next = u.clone()
+    for b in d.songs.all.values_view() { if unpacked(b) is .Some(x) && x.uri.starts_with("spotify:track:") && !d.tried.contains(x.uri) && x.blocked.is_empty() {
+        next = x.uri.clone()
         break
     } }
     if next.is_empty() { return }
@@ -306,19 +338,59 @@ priv fn Desk.try_keys(mut d: Desk, mut s: librespot.Session, news: std.sync.Chan
     } }
 }
 
-/// What to do next: songs for the player first, then changes and questions in their order. Of several searches only the last.
+/// Begins the search that waits, and tells what others have found. They run side by side, 0.3 seconds apart, so that
+/// something shows while one writes, and the last isn't held up by those before it.
+priv fn Desk.find_on(mut d: Desk, mut s: librespot.Session, news: std.sync.Channel<News>) needs { librespot.World } {
+    let now = std.sys.Clock.now()
+    if d.find_next.clone() is .Some((text, from, count)) && now - d.find_at >= 300_000_000 {
+        d.find_next = .None
+        d.find_at = now
+        if d.finding.len() >= 4 { d.drop_finding(1) }
+        d.finding.push(s.find_ahead(text, from, count))
+    }
+    let i = d.finding.len()
+    while i > 0 {
+        i -= 1
+        if d.finding[i].runs() { continue }
+        let one = (try d.finding.remove(i)).ok() ?? return
+        // Those that were begun before it are not needed any more.
+        d.drop_finding(i)
+        let out: News = try {
+            let f = s.finish(one)?
+            let shelves: Vec<Shelf> = []
+            for (name, cs) in [("Artists", f.artists), ("Albums", f.albums), ("Playlists", f.playlists), ("Podcasts", f.shows)] { if !cs.is_empty() { shelves.push(Shelf { name: name.clone(), cards: [card_of(c) for c in cs] }) } }
+            for t in f.songs { d.songs.put(t.uri.text(), song_of(t)) }
+            .Found { text: one.text.clone(), from: one.from, songs: [song_of(t) for t in f.songs], shelves, more: f.more, trouble: if f.songs.is_empty() && shelves.is_empty() { "Nothing found for \"${one.text}\"" } else { "" } }
+        } catch { e => .Found { text: one.text.clone(), from: one.from, songs: [], shelves: [], more: false, trouble: say_error(e) } }
+        let _ = news.try_send(out)
+        return
+    }
+}
+/// Lets go of the first `n` searches.
+priv fn Desk.drop_finding(mut d: Desk, n: u64) needs { librespot.Web } {
+    for i in 0..n { d.finding[i].drop() }
+    d.finding.drop_front(n)
+}
+priv fn Desk.no_finding(mut d: Desk) needs { librespot.Web } {
+    d.drop_finding(d.finding.len())
+    d.find_next = .None
+}
+
+/// Of several such questions only the last still matters: the others are of a search or a song that was left.
+fn only_last(x: ToLibrary) -> u64 { match x { .Ask(.Find { .. }) => 1, .Ask(.Words(_)) => 2, .Ask(.Credits(_)) => 3, _ => 0 } }
+
+/// What to do next: songs for the player first, then changes and questions in their order.
 priv fn Desk.pick(mut d: Desk) -> Option<ToLibrary> {
     if d.pending.is_empty() { return .None }
-    let last_find: Option<u64> = .None
-    for i in 0..d.pending.len() { if d.pending[i] is .Ask(.Find { .. }) { last_find = .Some(i) } }
-    let i: u64 = 0
-    while i < d.pending.len() {
-        if d.pending[i] is .Ask(.Find { .. }) && last_find != .Some(i) {
-            let _ = (try d.pending.remove(i)).ok() ?? return .None
-            if last_find is .Some(k) { last_find = .Some(k - 1) }
-        } else { i += 1 }
+    let seen: [bool; 4] = [false; 4]
+    let i = d.pending.len()
+    while i > 0 {
+        i -= 1
+        let k = only_last(d.pending[i])
+        if k > 0 && seen[k] { let _ = (try d.pending.remove(i)).ok() ?? return .None } else { seen[k] = true }
     }
-    let at = d.pending.find_index({ x => x is .Errand(_) || x is .Quit }) ?? 0
+    // A search is only begun here, so nothing has to wait for it.
+    let at = d.pending.find_index({ x => x is .Errand(_) || x is .Quit }) ?? (d.pending.find_index({ x => x is .Ask(.Find { .. }) }) ?? 0)
     let x = (try d.pending.remove(at)).ok() ?? return .None
     .Some(x)
 }
@@ -327,11 +399,11 @@ priv fn Desk.run(mut d: Desk, mut s: librespot.Session, e: Errand, deck: std.syn
     match e {
         .Open(uri) => {
             let out: ToPlayer = try { .Opened { uri: uri.clone(), song: s.song(librespot.Uri.parse(uri)?)? } } catch { x => {
-                if x is .KeyRefused && !s.gave_keys() && !d.tried.contains(uri) {
+                if x is .KeyRefused && s.account_refused() && !d.tried.contains(uri) {
                     d.tried.push(uri.clone())
                     d.refusals += 1
                 }
-                let refused: Refused = if x is .KeyRefused { if s.gave_keys() { .Now } else { .Account } } else { .No }
+                let refused: Refused = if x is .KeyRefused { if s.account_refused() { .Account } else { .Now } } else { .No }
                 .NotOpened { uri: uri.clone(), why: say_error(x), passing: x.is_passing(), refused }
             } }
             let _ = deck.try_send(out)
@@ -366,7 +438,7 @@ priv fn Desk.forget(mut d: Desk, lists: Vec<str>, songs: Vec<str>) {
     // One that is on its way to the window at this moment is told whole, and read again when it is asked for again.
     let busy: Set<str> = Set.new()
     for j in d.jobs { for r in j.rows { busy.insert(r.uri.clone()) } }
-    for u in songs { if !busy.contains(u) { let _ = d.songs.remove(u) } }
+    for u in songs { if !busy.contains(u) { d.songs.drop(u) } }
 }
 
 // Making Spotify's things into ours
@@ -428,16 +500,16 @@ priv fn Desk.learn(mut d: Desk, mut s: librespot.Session, uris: Vec<str>) needs 
     let texts: Vec<str> = []
     let have: Set<str> = Set.new()
     for u in uris {
-        if d.songs.contains(u) || !have.insert(u.clone()) { continue }
+        if d.songs.has(u) || !have.insert(u.clone()) { continue }
         let parsed = (try librespot.Uri.parse(u)).ok()
         if parsed is .Some(x) && (x.kind is .Track | .Episode) {
             new.push(x)
             texts.push(u.clone())
-        } else { d.songs.insert(u.clone(), strange_song(u)) }
+        } else { d.songs.put(u, strange_song(u)) }
     }
     if new.is_empty() { return }
     let found = s.tracks(new)?
-    for i in 0..found.len() { d.songs.insert(texts[i].clone(), if found[i] is .Some(t) { Song { uri: texts[i].clone(), ..song_of(t) } } else { strange_song(texts[i]) }) }
+    for i in 0..found.len() { d.songs.put(texts[i], if found[i] is .Some(t) { Song { uri: texts[i].clone(), ..song_of(t) } } else { strange_song(texts[i]) }) }
 }
 
 /// Rows `from..to` in the window's form, with the songs they name.
@@ -465,7 +537,7 @@ priv fn Desk.show(mut d: Desk, mut s: librespot.Session, move list: List, rows: 
     let uri = list.uri.clone()
     d.jobs.retain { j => j.uri != uri }
     let unknown: u64 = 0
-    for r in rows { if !d.songs.contains(r.uri) { unknown += 1 } }
+    for r in rows { if !d.songs.has(r.uri) { unknown += 1 } }
     let first = if unknown <= AT_ONCE { rows.len() } else { FIRST }
     d.learn(mut s, [rows[i].uri.clone() for i in 0..first])?
     let (out, songs) = d.pack(rows, marks, 0, first)
@@ -523,16 +595,7 @@ priv fn Desk.answer(mut d: Desk, mut s: librespot.Session, a: Ask, news: std.syn
             let cards = Desk.album_cards(mut s, us, 400)
             if !cards.is_empty() { let _ = news.try_send(.Shelf { of: of.clone(), shelf: Shelf { name: name.clone(), cards } }) }
         } catch { e => passed_over(e) }
-        .Find { text } => {
-            let out: News = try {
-                let f = s.find(text)?
-                let shelves: Vec<Shelf> = []
-                for (name, cs) in [("Artists", f.artists), ("Albums", f.albums), ("Playlists", f.playlists)] { if !cs.is_empty() { shelves.push(Shelf { name: name.clone(), cards: [card_of(c) for c in cs] }) } }
-                for t in f.songs { d.songs.insert(t.uri.text(), song_of(t)) }
-                .Found { text: text.clone(), songs: [song_of(t) for t in f.songs], shelves, trouble: if f.songs.is_empty() && shelves.is_empty() { "Nothing found for \"$text\"" } else { "" } }
-            } catch { e => .Found { text: text.clone(), songs: [], shelves: [], trouble: say_error(e) } }
-            let _ = news.try_send(out)
-        }
+        .Find { text, from, count } => d.find_next = .Some((text.clone(), from, count))
         .Words(uri) => {
             if uri.starts_with("file:") { return }
             let words: Words = try {
@@ -720,7 +783,7 @@ priv fn Desk.dress(mut d: Desk, mut s: librespot.Session, news: std.sync.Channel
 /// The covers of a playlist's first songs, when all of them are known.
 priv fn Desk.covers_of(d: Desk, p: librespot.Playlist) -> Option<Vec<str>> {
     let out: Vec<str> = []
-    for r in p.rows.slice(0, std.num.min(p.rows.len(), 100)) { out.push(if d.songs.get_view(r.uri) is .Some(x) { x.cover.clone() } else { return .None }) }
+    for r in p.rows.slice(0, std.num.min(p.rows.len(), 100)) { out.push(if d.songs.get(r.uri) is .Some(x) { x.cover.clone() } else { return .None }) }
     .Some(out)
 }
 
@@ -816,9 +879,12 @@ priv fn Desk.list(mut d: Desk, mut s: librespot.Session, uri: str, news: std.syn
             let l = List { uri: uri.clone(), name: a.name.clone(), cover: best_cover(a.covers) }
             let shelves: Vec<Shelf> = []
             d.show(mut s, l.clone(), rows, news)?
-            // One picture an artist, for as long as Bloodify runs.
-            l.banner = d.banners.get_cloned(uri) ?? s.banner(u)
-            if l.banner.is_empty() { l.banner = "none" } else { d.banners.insert(uri.clone(), l.banner.clone()) }
+            // Read once an artist, for as long as Bloodify runs.
+            let o = d.overviews.get_cloned(uri) ?? s.overview(u)
+            if o != (librespot.Overview {}) { d.overviews.insert(uri.clone(), o.clone()) }
+            l.banner = if o.banner.is_empty() { "none" } else { o.banner.clone() }
+            l.listeners = o.listeners
+            l.about = o.bio.clone()
             d.show(mut s, l.clone(), rows, news)?
             for (name, us) in [("Albums", a.albums), ("Singles and EPs", a.singles), ("Appears on", a.appears_on)] {
                 let cards = Desk.album_cards(mut s, us, ON_PAGE)

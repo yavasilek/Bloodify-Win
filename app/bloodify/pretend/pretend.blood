@@ -75,10 +75,12 @@ pub fn pretend_library() -> Library {
         let popular = [Row { song: s, mark: l.songs.get(s).uri.clone() } for s in 0u32..400 if l.songs.get(s).by_uris[0] == "spotify:artist:p$k"]
         let five = popular.slice(0, std.num.min(popular.len(), 5))
         let m = five.len()
-        l.fresh(List { uri: "spotify:artist:p$k", name: BY_MADE[k].clone(), cover: pretend_cover(k * 3 + 1), rows: five, total: m, shelves: [Shelf { name: "Albums", cards: pretend_albums(k, 9) }, Shelf { name: "Singles", cards: pretend_albums(k + 11, 6) }] })
+        l.fresh(List { uri: "spotify:artist:p$k", name: BY_MADE[k].clone(), cover: pretend_cover(k * 3 + 1), listeners: 3_184_902 + k * 811_377, about: PRETEND_LIFE, rows: five, total: m, shelves: [Shelf { name: "Albums", cards: pretend_albums(k, 9) }, Shelf { name: "Singles", cards: pretend_albums(k + 11, 6) }] })
     }
     l
 }
+
+const PRETEND_LIFE: str = "Two sisters from the coast who met a borrowed drum machine and never gave it back. Their first record was made in a kitchen between midnight and four, with the fridge switched off so that it would not be heard, and sold out of a suitcase after shows.\nFive albums later they fill halls, and still record at night. The songs are slow and warm, built from old synthesizers, tape and two voices that are hard to tell apart. What they play live is never quite what is on the record.\nThey run a small label for friends, and spend the rest of the year by the sea."
 
 pub fn pretend_albums(from: u64, n: u64) -> Vec<Card> {
     [Card { uri: "spotify:album:p${(from + i * 5) % 22}", name: ALBUMS_MADE[(from + i * 5) % 22].clone(), by: BY_MADE[((from + i * 5) % 22 * 5 + 2) % 22].clone(), note: "${2009 + (from + i * 5) % 15}", cover: pretend_cover(from + i * 5) } for i in 0..n]

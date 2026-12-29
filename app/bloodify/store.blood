@@ -51,6 +51,7 @@ pub struct Saved {
     pub at_ms: u64 = 0
     pub songs: Vec<Song> = []
     pub sorts: Vec<SortKept> = []
+    pub shuffled: Vec<str> = []
     /// `State.went`
     pub went: Vec<u64> = []
 }
@@ -71,6 +72,7 @@ pub fn State.saved(s: State) -> Saved {
         look: if s.looks.at < s.looks.all.len() { s.looks.all[s.looks.at].id.clone() } else { s.look_wanted.clone() },
         folders: s.folders.clone(), guest: s.guest, solo: if s.solo.on { 3 } else if s.solo.done { 2 } else if s.solo.begun { 1 } else { 0 }, keys_for: "${s.keys_for}", told_for: "${s.told_for}", solo_hears: match s.solo.settled { .Yes => 1, .No => 2, _ => 0 }, searches: s.searches.clone(), from: s.queue.from.clone(), from_name: s.queue.from_name.clone(), at_ms: s.play.at_ms, went: [x for x in s.went],
     }
+    x.shuffled = [u.clone() for u in s.shuffled.items_view()]
     for u in s.sorts.keys_view() { if s.sorts.get_cloned(u) is .Some(o) { x.sorts.push(SortKept { list: u.clone(), by: COLS.find_index({ c => c == o.by }) ?? 0, down: o.down }) } }
     for b in s.eq.bands { x.eq.push(b) }
     for k in s.looks.set.keys_view() { x.sliders.push(Moved { name: k.clone(), to: (s.looks.set.get_cloned(k) ?? 0.0).to_f64() }) }
@@ -97,6 +99,7 @@ pub fn State.restore(mut s: State, x: Saved) {
     let at = std.f32.clamp(x.volume.to_f32(), 0.0, 1.0)
     s.volume = if x.taper == 0 { place_of_loudness(at * at) } else { at }
     for o in x.sorts { if o.by < COLS.len() { s.sorts.insert(o.list.clone(), Sorted { by: COLS[o.by], down: o.down }) } }
+    for u in x.shuffled { s.shuffled.insert(u.clone()) }
     s.zoom = std.f32.clamp(x.zoom.to_f32(), 0.8, 1.8)
     s.eq_on = x.eq_on
     s.preset = x.preset
@@ -157,7 +160,7 @@ pub fn State.kept(s: State) -> Kept {
             }
             rows.push(Row { song: n, mark: r.mark.clone(), added_ms: r.added_ms })
         }
-        k.lists.push(List { uri: l.uri.clone(), name: l.name.clone(), by: l.by.clone(), by_uri: l.by_uri.clone(), about: l.about.clone(), note: l.note.clone(), cover: l.cover.clone(), banner: l.banner.clone(), made: l.made, rows, total: l.total, can_edit: l.can_edit, can_rename: l.can_rename, shelves: l.shelves.clone() })
+        k.lists.push(List { uri: l.uri.clone(), name: l.name.clone(), by: l.by.clone(), by_uri: l.by_uri.clone(), about: l.about.clone(), note: l.note.clone(), cover: l.cover.clone(), banner: l.banner.clone(), listeners: l.listeners, made: l.made, rows, total: l.total, can_edit: l.can_edit, can_rename: l.can_rename, shelves: l.shelves.clone() })
     }
     k
 }

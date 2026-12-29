@@ -145,6 +145,10 @@ fn big_field(mut v: ui.View<Msg>, key: str, label: str, value: str, send: (move 
 }
 
 fn draw_dialog(mut v: ui.View<Msg>, s: State, d: Dialog) {
+    if d is .Life {
+        draw_whole_life(mut v, s)
+        return
+    }
     if d is .Credits {
         draw_credits(mut v, s)
         return
@@ -155,10 +159,10 @@ fn draw_dialog(mut v: ui.View<Msg>, s: State, d: Dialog) {
     }
     draw_behind(mut v, 0.72)
     let w: f32 = 420.0
-    let h: f32 = match d { .Make { .. } => 190.0, .Words { .. } => 244.0, .Delete { .. } => 180.0, .Keys | .Credits => 0.0 }
+    let h: f32 = match d { .Make { .. } => 190.0, .Words { .. } => 244.0, .Delete { .. } => 180.0, .Keys | .Credits | .Life => 0.0 }
     float(mut v, "dialog", (s.w - w) * 0.5, (s.h - h) * 0.4, w, h) { v =>
         v.col("in", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(24.0) }) { v =>
-            let (title, ok): (str, str) = match d { .Make { .. } => ("New playlist", "Create"), .Words { .. } => ("Edit details", "Save"), .Delete { name, .. } => ("Delete $name?", "Delete"), .Keys | .Credits => ("", "") }
+            let (title, ok): (str, str) = match d { .Make { .. } => ("New playlist", "Create"), .Words { .. } => ("Edit details", "Save"), .Delete { name, .. } => ("Delete $name?", "Delete"), .Keys | .Credits | .Life => ("", "") }
             line(mut v, "t", title, .Fill, type_of(21.0, BOLD, TEXT))
             v.describe_heading()
             match d {
@@ -168,7 +172,7 @@ fn draw_dialog(mut v: ui.View<Msg>, s: State, d: Dialog) {
                     big_field(mut v, "about", "A few words about it", about) { move t => .DialogAbout(t) }
                 }
                 .Delete { .. } => v.text("a", "It leaves your library. Undo brings it back.", v.style(type_of(14.5, REGULAR, DIM)))
-                .Keys | .Credits => {}
+                .Keys | .Credits | .Life => {}
             }
             v.row("deeds", ui.Box { h: .Fill, gap: 10.0, align: .End, justify: .End }) { v =>
                 pill(mut v, "no", "Cancel", "", false, .Close)
@@ -231,6 +235,30 @@ fn draw_credits(mut v: ui.View<Msg>, s: State) {
     }
 }
 
+/// All that Spotify tells of an artist's life.
+fn draw_whole_life(mut v: ui.View<Msg>, s: State) {
+    let .Some(l) = s.open_list() else { return }
+    draw_behind(mut v, 0.72)
+    let w = std.f32.min(620.0, s.w - 40.0)
+    // About as high as the words need.
+    let need: f32 = 110.0
+    for p in l.about.split("\n") { need += (p.len().to_f32() * 7.6 / (w - 56.0)).ceil() * 20.0 + 12.0 }
+    let h = std.f32.min(need, std.f32.min(560.0, s.h - 80.0))
+    float(mut v, "life", (s.w - w) * 0.5, std.f32.max((s.h - h) * 0.4, 8.0), w, h) { v =>
+        v.col("in", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: 22.0, right: 0.0, bottom: 20.0 } }) { v =>
+            v.row("head", ui.Box { h: px(48.0), pad: ui.Insets { left: 28.0, top: 0.0, right: 20.0, bottom: 0.0 } }) { v =>
+                line(mut v, "t", l.name, .Fill, type_of(21.0, BOLD, TEXT))
+                v.describe_heading()
+                icon(mut v, s.way(), "x", "xmark", "Close", 32.0, 12.0, DIM, .Close)
+            }
+            v.scroll("body", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.xy(28.0, 0.0) }) { v =>
+                let parts = l.about.split("\n")
+                for i in 0..parts.len() { v.item_styled(i, parts[i], v.style(type_of(15.0, REGULAR, 0xd9cfd0))) }
+            }
+        }
+    }
+}
+
 /// Every key, in two columns.
 fn draw_keys(mut v: ui.View<Msg>, s: State) {
     draw_behind(mut v, 0.72)
@@ -264,9 +292,10 @@ fn draw_keys(mut v: ui.View<Msg>, s: State) {
 fn draw_halt(mut v: ui.View<Msg>, s: State, h: Halt) {
     let no = h.refused != .No
     let (title, text): (str, str) = match h.refused {
-        .Account if h.early => ("Spotify doesn't let this account play here", "You can still play everything through Spotify's own small player. It takes a minute to set up.")
+        .Account if h.early => ("Spotify doesn't let this account play here", "You can still play everything in Bloodify, with Soloist: a small helper from Spotify that runs in the background. It takes a minute to set up.")
+        .Account if !s.in_panel && !s.solo.on => ("Spotify won't let this account play here", "Spotify is closing the way Bloodify gets songs, for more and more accounts. You can keep listening in Bloodify with Soloist, a small helper from Spotify that runs in the background.")
         .Account => ("Spotify won't let this account play here", "Spotify is closing the way Bloodify gets songs, for more and more accounts. Your library and your own files still work.")
-        .Now => ("Spotify is refusing songs right now", "It gave them earlier, so this may pass. Your library and your own files still work.")
+        .Now => ("Spotify is refusing songs right now", "This passes, mostly within a few minutes. Your library and your own files still work.")
         .No => ("This song doesn't play", if h.why.ends_with(".") { h.why.clone() } else { "${h.why}." })
     }
     let w = std.f32.min(520.0, s.w - 48.0)
@@ -282,7 +311,7 @@ fn draw_halt(mut v: ui.View<Msg>, s: State, h: Halt) {
             v.spacer("g20", .Fill, px(20.0))
             v.row("deeds", ui.Box { h: px(36.0), gap: 10.0 }) { v =>
                 let solo = no && !s.in_panel && !s.solo.on
-                if solo { pill(mut v, "solo", if h.early { "Set it up" } else { "Play through Spotify's player" }, "", true, if s.solo.done { .SoloUse(true) } else { .SoloOpen }) }
+                if solo { pill(mut v, "solo", if s.solo.done { "Use Soloist" } else { "Set up Soloist" }, "", true, if s.solo.done { .SoloUse(true) } else { .SoloOpen }) }
                 if h.early { pill(mut v, "later", "Not now", "", false, .HaltClose) } else { pill(mut v, "again", "Try again", "", !solo, .HaltAgain) }
                 if no && !solo { pill(mut v, "who", "Use another account", "", false, .HaltAccount) }
             }

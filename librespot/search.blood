@@ -34,6 +34,27 @@ pub fn Session.find(mut s: Session, text: str, from: u64 = 0, count: u64 = 20) -
     Found { songs, only_songs: true }
 }
 
+/// A search under way, so that others can begin before it ends. End it with `finish` or `drop`.
+pub struct Finding { pub text: str, pub from: u64, count: u64, h: u64 }
+
+pub fn Session.find_ahead(mut s: Session, text: str, from: u64, count: u64) -> Finding needs { World } {
+    let first = ways(s, true)
+    Finding { text: text.clone(), from, count, h: if first.len() > 0 && (first[0] is .Client) { graph_start(mut s, "searchDesktop", search_for(text, from, count)) } else { 0 } }
+}
+pub fn Finding.runs(f: Finding) -> bool needs { Web } { f.h != 0 && (Web.going(f.h) is .Running) }
+pub fn Finding.drop(f: Finding) needs { Web } { if f.h != 0 { Web.drop(f.h) } }
+
+/// What it found. When it came to nothing it is asked for once more, in every way there is.
+pub fn Session.finish(mut s: Session, f: Finding) -> Found needs { World } fails { Error } {
+    if f.h != 0 {
+        try {
+            let r = fetch_end(f.h, "a search", DOING_SEARCH)?
+            if r.status == 200 { return read_found(std.json.Value.parse_bytes(r.body) ?? .Null, f.from + f.count)? }
+        } catch { e => Journal.note("searching again: ${e.message()}") }
+    }
+    s.find(f.text, f.from, f.count)?
+}
+
 /// Songs that Spotify finds for `text`, the best first.
 pub fn Session.search(mut s: Session, text: str) -> Vec<Track> needs { World } fails { Error } { s.find(text)?.songs.clone() }
 
@@ -43,7 +64,13 @@ priv fn uri_at(v: std.json.Value, path: str) -> Option<Uri> { .Some(Uri.parse(te
 priv fn names_at(v: std.json.Value, path: str, name: str) -> Vec<str> { [text_at(v, "$path/$i/$name") for i in 0..count_at(v, path)] }
 
 priv fn graph_find(mut s: Session, text: str, from: u64, count: u64) -> Found needs { World } fails { Error } {
-    let v = graph(mut s, "searchDesktop", "{\"searchTerm\":${quoted(text)},\"offset\":$from,\"limit\":$count,\"numberOfTopResults\":5,\"includeAudiobooks\":false,\"includePreReleases\":false,\"includeAlbumPreReleases\":false,\"includeAuthors\":false,\"includeEpisodeContentRatingsV2\":false}", DOING_SEARCH)?
+    read_found(graph(mut s, "searchDesktop", search_for(text, from, count), DOING_SEARCH)?, from + count)?
+}
+
+priv fn search_for(text: str, from: u64, count: u64) -> str { "{\"searchTerm\":${quoted(text)},\"offset\":$from,\"limit\":$count,\"numberOfTopResults\":5,\"includeAudiobooks\":false,\"includePreReleases\":false,\"includeAlbumPreReleases\":false,\"includeAuthors\":false,\"includeEpisodeContentRatingsV2\":false}" }
+
+/// `to` is how far of each kind was asked for.
+priv fn read_found(v: std.json.Value, to: u64) -> Found fails { Error } {
     let .Some(r) = dig(v, "data/searchV2") else { fail .Garbled { doing: DOING_SEARCH, why: "there are no results in it" } }
     let f = Found {}
     for i in 0..count_at(r, "tracksV2/items") {
@@ -82,7 +109,7 @@ priv fn graph_find(mut s: Session, text: str, from: u64, count: u64) -> Found ne
         f.episodes.push(Card { uri, name: text_at(d, "name"), by: text_at(d, "podcastV2/data/name"), note: minutes(number_at(d, "duration/totalMilliseconds")), covers: pictures_at(d, "coverArt/sources") })
     }
     for list in ["tracksV2", "albumsV2", "artists", "playlists", "podcasts", "episodes"] {
-        if number_at(r, "$list/totalCount") > from + count { f.more = true }
+        if number_at(r, "$list/totalCount") > to { f.more = true }
     }
     f
 }

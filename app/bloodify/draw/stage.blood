@@ -12,7 +12,7 @@ fn draw_stage(mut v: ui.View<Msg>, look: Look, s: State) {
             v.col("words", ui.Box { w: px(wide), h: px(s.h - 236.0 * shown), pad: ui.Insets { left: s.w * 0.05, top: 0.0, right: 0.0, bottom: 0.0 } }) { v => draw_words(mut v, look, s, wide - s.w * 0.05, s.h - 236.0 * shown, std.f32.clamp(s.w * 0.034, 28.0, 60.0)) }
         }
         if s.solo.now && s.solo.settled is .No && s.looks.trouble.is_empty() {
-            v.col("deaf", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v => v.text("t", "Bloodify can't hear Spotify's player, so there is no picture. Settings has a way.", v.style(ui.Style { color: .Some(ink(DIM)), font: ui.Font.aligned(15.5, MEDIUM, .Center) })) }
+            v.col("deaf", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v => v.text("t", "Bloodify can't hear Soloist, so there is no picture. Settings has a way.", v.style(ui.Style { color: .Some(ink(DIM)), font: ui.Font.aligned(15.5, MEDIUM, .Center) })) }
         }
         if !s.looks.trouble.is_empty() {
             v.col("bad", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v =>

@@ -54,7 +54,7 @@ struct moment {
 
 struct sm_speaker {
     float *ring;
-    uint64_t mask;
+    uint64_t size; // frames it holds
     uint64_t room; // most frames that may lie in the ring
 
     // The caller's side. Counts of frames since the beginning, so they only grow.
@@ -155,8 +155,8 @@ static uint32_t play(struct sm_speaker *s, float *out, uint64_t from, uint32_t n
     while (i < n) {
         if (open && s->fade == 1 && s->level == want) {
             // The usual case: whole pieces.
-            uint64_t at = (from + i) & s->mask;
-            uint64_t piece = s->mask + 1 - at < n - i ? s->mask + 1 - at : n - i;
+            uint64_t at = (from + i) % s->size;
+            uint64_t piece = s->size - at < n - i ? s->size - at : n - i;
             if (want == 1) memcpy(out + 2 * i, s->ring + 2 * at, piece * 8);
             else for (uint64_t k = 0; k < 2 * piece; k++) out[2 * i + k] = s->ring[2 * at + k] * want;
             i += (uint32_t)piece;
@@ -164,7 +164,7 @@ static uint32_t play(struct sm_speaker *s, float *out, uint64_t from, uint32_t n
         }
         if (!open && s->fade == 0) break;
         float gain = step_fade(s, open) * step_level(s, want);
-        const float *in = s->ring + 2 * ((from + i) & s->mask);
+        const float *in = s->ring + 2 * ((from + i) % s->size);
         out[2 * i] = in[0] * gain;
         out[2 * i + 1] = in[1] * gain;
         i++;
@@ -275,14 +275,12 @@ static OSStatus callback(void *context, AudioUnitRenderActionFlags *flags, const
 
 struct sm_speaker *sm_speaker_new(uint64_t room) {
     mach_timebase_info(&timebase);
-    uint64_t size = 1024;
-    while (size < room + KEPT) size *= 2;
     struct sm_speaker *s = aligned_alloc(128, (sizeof *s + 127) / 128 * 128);
     if (!s) return NULL;
     memset(s, 0, sizeof *s);
-    s->ring = calloc(size, 8);
+    s->size = room + KEPT;
+    s->ring = calloc(s->size, 8);
     if (!s->ring) { free(s); return NULL; }
-    s->mask = size - 1;
     s->room = room;
     s->last = UINT64_MAX;
     s->volume = 1;
@@ -296,7 +294,7 @@ uint64_t sm_speaker_write(struct sm_speaker *s, const float *in, size_t samples)
     uint64_t n = samples / 2;
     if (used >= s->room) return 0;
     if (n > s->room - used) n = s->room - used;
-    uint64_t at = written & s->mask, piece = s->mask + 1 - at < n ? s->mask + 1 - at : n;
+    uint64_t at = written % s->size, piece = s->size - at < n ? s->size - at : n;
     memcpy(s->ring + 2 * at, in, piece * 8);
     memcpy(s->ring, in + 2 * piece, (n - piece) * 8);
     atomic_store_explicit(&s->written, written + n, memory_order_release);
@@ -365,7 +363,7 @@ void sm_speaker_state(struct sm_speaker *s, uint64_t now, struct sm_speaker_stat
     uint64_t read = s->read, written = s->written;
     out->heard = at > flushed ? at - flushed : 0;
     out->queued = written - (read > flushed ? read : flushed);
-    if (out->queued > s->mask + 1) out->queued = s->mask + 1; // asked beside a busy writer
+    if (out->queued > s->size) out->queued = s->size; // asked beside a busy writer
     out->underruns = s->underruns;
     out->missing = s->missing;
     out->latency_ns = s->latency;
@@ -381,7 +379,7 @@ void sm_speaker_pull(struct sm_speaker *s, float *out, size_t samples, uint64_t 
 // Only while no callback runs: the frames from `heard` on are to be played again. They were handed
 // over, but the device never played them.
 static void go_back(struct sm_speaker *s, uint64_t heard) {
-    uint64_t read = s->read, most = s->mask + 1 - s->room;
+    uint64_t read = s->read, most = s->size - s->room;
     if (heard + most < read) heard = read - most;
     if (heard > read) heard = read;
     // A flush was before or after it all; what it drops stays dropped.

@@ -18,7 +18,7 @@ test "what is tapped goes through equalizer and speaker whole and in order" {
         let part: Vec<f32> = Vec.filled(882, 0.0)
         for i in 0..200 {
             put(t, v[i * 882..(i + 1) * 882])
-            if i % 2 == 0 { t.flow(s, mut eq, mut block) } else { block.clear() }
+            if i % 2 == 0 { let _ = t.flow(s, mut eq, mut block) } else { block.clear() }
             for x in block { seen.push(x) }
             s.pull(mut part, 0)
             for x in part { out.push(x) }
@@ -50,7 +50,7 @@ test "a gap makes a new cushion, a pause drops, and a faster clock never piles u
         // Paused: nothing waits for later.
         for _ in 0..50 {
             put(t, steady(441, 0.5))
-            t.flow(s, mut eq, mut block)
+            let _ = t.flow(s, mut eq, mut block)
             assert block.is_empty()
         }
         assert s.state().queued == 0 && t.state().waiting == 0
@@ -58,7 +58,7 @@ test "a gap makes a new cushion, a pause drops, and a faster clock never piles u
         for i in 0..100 {
             // Nothing comes for 200 ms in the middle.
             if i < 40 || i >= 60 { put(t, steady(441, 0.5)) }
-            t.flow(s, mut eq, mut block)
+            let _ = t.flow(s, mut eq, mut block)
             s.pull(mut part, 0)
         }
         assert s.state().underruns == 1
@@ -67,7 +67,7 @@ test "a gap makes a new cushion, a pause drops, and a faster clock never piles u
         let most: u64 = 0
         for _ in 0..1000 {
             put(t, steady(485, 0.5))
-            t.flow(s, mut eq, mut block)
+            let _ = t.flow(s, mut eq, mut block)
             s.pull(mut part, 0)
             most = std.num.max<u64>(most, s.state().queued)
         }
@@ -75,7 +75,31 @@ test "a gap makes a new cushion, a pause drops, and a faster clock never piles u
         assert most <= 3 * CUSHION + 485
         // Soloist's end: silence, and it can go on.
         s.pause()
-        t.flow(s, mut eq, mut block)
+        let _ = t.flow(s, mut eq, mut block)
         assert block.is_empty()
+    }
+}
+
+test "after a pause what is heard is counted from where the pictures count" {
+    provide { Mac } {
+        let t = tap_on(0, true)?
+        defer t.close()
+        let s = Speaker.silent(ROOM * 2)?
+        defer s.close()
+        s.resume()
+        let eq = Eq.new()
+        let block: Vec<f32> = []
+        let part: Vec<f32> = Vec.filled(882, 0.0)
+        let passed: u64 = 0
+        for i in 0..300 {
+            if i == 200 { s.pause() }
+            if i == 220 { s.resume() }
+            put(t, steady(441, 0.5))
+            if t.flow(s, mut eq, mut block) { passed = 0 }
+            passed += block.len() / 2
+            s.pull(mut part, 0)
+        }
+        // Were they apart, the pictures would stand still until as much is heard again as before the pause.
+        assert passed > CUSHION && s.heard() + 3 * CUSHION > passed
     }
 }

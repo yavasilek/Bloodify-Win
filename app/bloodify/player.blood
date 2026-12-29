@@ -51,6 +51,12 @@ pub struct Ring { priv data: Vec<f32>, pub end: u64 = 0, pub turn: u64 = 0 }
 pub fn Ring.new() -> Ring { Ring { data: Vec.filled(RING * 2, 0.0) } }
 const RING: u64 = 22_050
 
+/// The speaker counts from 0 again, and so does this.
+fn Ring.anew(mut r: Ring, turn: u64) {
+    r.end = 0
+    r.turn = turn
+}
+
 fn Ring.add(mut r: Ring, xs: [f32]) {
     let at = r.end % RING * 2
     for x in xs {
@@ -96,6 +102,11 @@ priv struct Parked { uri: str, song: librespot.Song }
 /// Spotify sends it, about 10 MB; of the samples only what the speaker takes next is there.
 const PARKED_MOST: u64 = 2
 
+/// Two songs chosen within `FAST` are skipping; `CALM` after the last of them it is over. Spotify refuses keys for a while
+/// to someone who asks for one after the other.
+const FAST: u64 = 700_000_000
+const CALM: u64 = 350_000_000
+
 pub linear struct Deck {
     priv speaker: Option<sound.Speaker>
     /// Without a device: a test pulls the samples.
@@ -112,6 +123,9 @@ pub linear struct Deck {
     priv primed: Option<(str, u64)>
     priv parked: Vec<Parked>
     priv asked: Vec<str>
+    /// When a song was last chosen, and until when none is asked for: whoever skips fast gets the one they stop at.
+    priv chosen_at: u64
+    priv calm_at: u64
     priv piece: Vec<u8>
     priv block: Vec<f32>
     priv sent: u64
@@ -120,8 +134,8 @@ pub linear struct Deck {
     priv began: u64
     priv base: u64
     priv heard_ticket: u64
-    /// The next song's first frame, once it is written.
-    priv follows: Option<(u64, u64)>
+    /// The next song's first frame, once it is written, its ticket, and the address of the song that is heard until then.
+    priv follows: Option<(u64, u64, str)>
     priv playing: bool
     priv started: bool
     priv since: u64
@@ -143,7 +157,7 @@ pub fn Deck.new(silent: bool) -> Deck {
     let eq = sound.Eq.new()
     eq.settle()
     Deck {
-        speaker: .None, silent, pulled: [], eq, volume: 0.35, gain: 1.0, reel: .None, want: .None, next: .None, primed: .None, parked: [], asked: [], piece: Vec.filled(16_384, 0), block: [], sent: 0,
+        speaker: .None, silent, pulled: [], eq, volume: 0.35, gain: 1.0, reel: .None, want: .None, next: .None, primed: .None, parked: [], asked: [], chosen_at: 0, calm_at: 0, piece: Vec.filled(16_384, 0), block: [], sent: 0,
         written: 0, began: 0, base: 0, heard_ticket: 0, follows: .None, playing: false, started: false, since: 0, thin: false, turn: 1, nth: 0, done: false, tend_at: 0, tend_next_at: 0, took_ms: 0, opening: 0, speaker_ms: 0,
     }
 }
@@ -193,12 +207,11 @@ priv fn Deck.hush(mut d: Deck, ring: std.sync.Mutex<Ring>) needs { sound.Mac } {
     d.began = 0
     d.follows = .None
     d.started = false
+    // The next song's start has a clock of its own.
+    d.opening = 0
     d.done = false
     d.turn += 1
-    ring.with { mut r =>
-        r.end = 0
-        r.turn = d.turn
-    }
+    ring.with { mut r => r.anew(d.turn) }
 }
 
 priv fn Deck.ask(mut d: Deck, uri: str, errands: std.sync.Channel<ToLibrary>) {
@@ -256,13 +269,7 @@ pub fn Deck.take(mut d: Deck, move m: ToPlayer, ring: std.sync.Mutex<Ring>, erra
                 d.want = .None
                 d.begin(w, [song], ring, told)
             } else {
-                d.parked.push(Parked { uri, song })
-                while d.parked.len() > PARKED_MOST {
-                    let keep = if d.next is .Some((_, u)) { u.clone() } else { "" }
-                    let i = if d.parked[0].uri == keep { 1u64 } else { 0 }
-                    let p = (try d.parked.remove(i)).ok() ?? break
-                    p.song.close()
-                }
+                d.park(uri, move song)
             }
         }
         .NotOpened { uri, why, passing, refused } => {
@@ -300,6 +307,9 @@ priv fn Deck.obey(mut d: Deck, o: Order, ring: std.sync.Mutex<Ring>, errands: st
             d.hush(ring)
             d.next = .None
             d.playing = !paused
+            let t = std.sys.Clock.now()
+            d.calm_at = if ticket != 0 && d.chosen_at > 0 && t - d.chosen_at < FAST { t + CALM } else { 0 }
+            if ticket != 0 { d.chosen_at = t }
             let w = Wanted { ticket, uri: uri.clone(), from_ms, paused, since: std.sys.Clock.now() }
             // The same song again needs no opening.
             let same = if d.reel is .Some(r) { r.uri == uri && !r.song.is_empty() } else { false }
@@ -319,12 +329,12 @@ priv fn Deck.obey(mut d: Deck, o: Order, ring: std.sync.Mutex<Ring>, errands: st
             d.base = from_ms * 441 / 10
             if !song.is_empty() || uri.starts_with("file:") { d.begin(w, song, ring, told) } else {
                 d.want = .Some(w)
-                d.ask(uri, errands)
+                if d.calm_at == 0 { d.ask(uri, errands) }
             }
         }
         .Ready { ticket, uri } => {
             d.next = .Some((ticket, uri.clone()))
-            d.ask(uri, errands)
+            if d.calm_at == 0 { d.ask(uri, errands) }
         }
         .NoNext => d.next = .None
         .Pause => {
@@ -333,9 +343,27 @@ priv fn Deck.obey(mut d: Deck, o: Order, ring: std.sync.Mutex<Ring>, errands: st
         }
         .Resume => {
             d.playing = true
+            // A pause is no time in which the speaker could have begun.
+            if d.opening > 0 { d.opening = std.sys.Clock.now() }
             if d.started && d.speaker is .Some(s) { s.resume() }
         }
-        .Seek(ms) => d.seek(ms, ring)
+        .Seek(ms) => if d.follows.clone() is .Some((_, ticket, uri)) && d.want is .None {
+            // The next song is written ahead already, but the one that is heard is meant: that is opened anew, and the next waits again.
+            let next = ""
+            let taken = std.mem.replace(mut d.reel, .None)
+            if move taken is .Some(r) {
+                next = r.uri.clone()
+                if next == uri { d.put_reel(move r) } else {
+                    let Reel { song, file, .. } = move r
+                    if move file is .Some(f) { sound.File.close(move f) }
+                    if (try song.pop()).ok() is .Some(x) { d.park(next, move x) }
+                }
+            }
+            // Should another one have been chosen to follow meanwhile, it is that.
+            let after = d.next.clone() ?? (ticket, next)
+            d.obey(.Play { ticket: d.heard_ticket, uri, from_ms: ms, paused: !d.playing }, ring, errands, told)
+            if !after.1.is_empty() { d.obey(.Ready { ticket: after.0, uri: after.1 }, ring, errands, told) }
+        } else { d.seek(ms, ring) }
         .Volume(x) => {
             d.volume = x.to_f64()
             if d.speaker is .Some(s) { s.volume(d.volume) }
@@ -350,6 +378,17 @@ priv fn Deck.obey(mut d: Deck, o: Order, ring: std.sync.Mutex<Ring>, errands: st
             // An answer that never came is not waited for: the next time it is asked for anew.
             d.asked = []
         }
+    }
+}
+
+/// Keeps a song open for later, and closes what is too many.
+priv fn Deck.park(mut d: Deck, uri: str, move song: librespot.Song) needs { DeckWorld } {
+    d.parked.push(Parked { uri: uri.clone(), song })
+    while d.parked.len() > PARKED_MOST {
+        let keep = if d.next is .Some((_, u)) { u.clone() } else { "" }
+        let i = if d.parked[0].uri == keep { 1u64 } else { 0 }
+        let p = (try d.parked.remove(i)).ok() ?? break
+        p.song.close()
     }
 }
 
@@ -403,7 +442,6 @@ priv fn Deck.seek(mut d: Deck, ms: u64, ring: std.sync.Mutex<Ring>) needs { Deck
     let taken = std.mem.replace(mut d.reel, .None)
     if move taken is .Some(r) {
         d.hush(ring)
-        // A song that is written ahead already is the one that is not heard yet; the person means the other, which is gone.
         let frame = ms * 441 / 10
         if r.song.len() > 0 {
             let at = r.song[0].byte_at(ms)
@@ -567,11 +605,14 @@ priv fn Deck.follow(mut d: Deck, move old: Reel, told: std.sync.Channel<Told>) -
                 .None
             } }
             if move made is .Some(r) {
+                let heard = old.uri.clone()
                 Reel.close(move old)
                 d.put_reel(move r)
                 d.tend_at = 0
-                d.follows = .Some((d.written, ticket))
+                d.follows = .Some((d.written, ticket, heard))
                 d.next = .None
+                // The song before may have been at its end already, with nothing behind it.
+                d.done = false
                 return true
             }
         }
@@ -592,6 +633,11 @@ pub fn Deck.place(d: Deck) -> u64 needs { sound.Mac } {
 
 /// One look at everything: fills, starts, notices ends. Answers how things stand.
 pub fn Deck.turn(mut d: Deck, ring: std.sync.Mutex<Ring>, errands: std.sync.Channel<ToLibrary>, told: std.sync.Channel<Told>) -> Now needs { DeckWorld } {
+    if d.calm_at > 0 && std.sys.Clock.now() >= d.calm_at {
+        d.calm_at = 0
+        if d.want.clone() is .Some(w) { d.ask(w.uri, errands) }
+        if d.next.clone() is .Some((_, u)) { d.ask(u, errands) }
+    }
     d.fill(ring, errands, told)
     let heard: u64 = 0
     let queued: u64 = 0
@@ -632,7 +678,7 @@ pub fn Deck.turn(mut d: Deck, ring: std.sync.Mutex<Ring>, errands: std.sync.Chan
         d.playing = false
         let _ = told.try_send(if gone { .Unplugged } else { .Failed { ticket: d.heard_ticket, why: "The Mac has no speaker to play on (error $error)", passing: true, refused: .No } })
     }
-    if d.follows is .Some((at, ticket)) && heard >= at {
+    if d.follows.clone() is .Some((at, ticket, _)) && heard >= at {
         d.follows = .None
         d.began = at
         d.base = 0
@@ -657,7 +703,7 @@ pub fn Deck.turn(mut d: Deck, ring: std.sync.Mutex<Ring>, errands: std.sync.Chan
 /// How long the player may sleep: the speaker holds a fifth of a second, and a third of that keeps it far from dry.
 pub fn Deck.nap(d: Deck) -> u64 needs { std.sys.Clock } {
     let t = std.sys.Clock.now()
-    let tend = std.num.min(d.tend_at, d.tend_next_at)
+    let tend = std.num.min(std.num.min(d.tend_at, d.tend_next_at), if d.calm_at > 0 { d.calm_at } else { std.u64.MAX })
     std.num.min(d.rest(), if tend > t { tend - t } else { 1_000_000 })
 }
 

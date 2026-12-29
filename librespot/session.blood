@@ -613,9 +613,12 @@ priv fn need_line(mut s: Session) needs { World } fails { Error } {
 /// Whether a song's key was ever given in this session. When it was not, and keys are refused, the account itself seems to
 /// be refused: Spotify closes this way account by account.
 pub fn Session.gave_keys(s: Session) -> bool { s.key_given }
+/// Whether the last no was the one an account gets that Spotify has closed, 0 1. Any other, such as 0 2 after many
+/// questions in a short time, passes.
+pub fn Session.account_refused(s: Session) -> bool { !s.key_given && s.key_code == (0, 1) }
 
 /// The key that opens `file` of `song`. One request at a time, 0.2 seconds apart. After a refusal it asks again: where keys
-/// were given before after 3, 5 and 10 seconds, as Spotifast found to work; where none ever was after 1 and 3. Then it gives
+/// were given before, or the no was not the account's, after 3, 5 and 10 seconds, as Spotifast found to work; else after 1 and 3. Then it gives
 /// up with `KeyRefused`, and from then on asks once for each song until one is given.
 pub fn Session.key(mut s: Session, song: Id, file: [u8; 20]) -> [u8; 16] needs { World } fails { Error } {
     let asks: u64 = 0
@@ -665,10 +668,11 @@ pub fn Session.key(mut s: Session, song: Id, file: [u8; 20]) -> [u8; 16] needs {
         }
         if refused { fail .KeyRefused }
         s.key_refusals += 1
-        let pause: [u64; 3] = if s.key_given { [3, 5, 10] } else { [1, 3, 3] }
+        let passes = !s.account_refused()
+        let pause: [u64; 3] = if passes { [3, 5, 10] } else { [1, 3, 3] }
         s.key_wait_until = std.sys.Clock.now() + pause[std.num.min(s.key_refusals - 1, 2)] * SECOND
         asks += 1
-        if asks > (if s.key_given { 3u64 } else { 2 }) {
+        if asks > (if passes { 3u64 } else { 2 }) {
             s.key_refusals = 4
             fail .KeyRefused
         }
