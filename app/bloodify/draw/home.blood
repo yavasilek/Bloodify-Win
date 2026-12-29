@@ -75,7 +75,14 @@ fn draw_ask(mut v: ui.View<Msg>, s: State) {
 /// As wide as fits in the middle between the arrows and what stands at the right.
 /// While it is written in on a very narrow page it has the strip for itself.
 fn State.ask_alone(s: State) -> bool { s.main_w() < 420.0 && (s.asking || (s.place is .Search)) }
-fn State.ask_w(s: State) -> f32 { if s.ask_alone() { s.main_w() - 40.0 } else { std.f32.min(s.main_w() - 2.0 * (if s.offline { 190.0 } else { 104.0 }), 540.0) } }
+fn State.ask_w(s: State) -> f32 {
+    if s.ask_alone() { return s.main_w() - 40.0 }
+    // Leave a draggable gap between the field and the Windows settings button.
+    let inset: f32 = if s.offline { if s.gear_shown() { 226.0 } else { 190.0 } } else if s.gear_shown() { 112.0 } else { 104.0 }
+    std.f32.min(s.main_w() - 2.0 * inset, 540.0)
+}
+
+fn State.gear_shown(s: State) -> bool { std.os.target() is .Windows && (!s.offline || s.main_w() > 580.0) }
 
 /// What was searched before, under the field as long as that is empty. A press beside it takes it away.
 fn draw_asked(mut v: ui.View<Msg>, s: State) {

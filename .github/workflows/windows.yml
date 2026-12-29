@@ -19,7 +19,9 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/windows-tools
       - name: Build
         shell: pwsh
@@ -31,13 +33,24 @@ jobs:
           $version = [regex]::Match((Get-Content app\bloodify\win\bloodify.c -Raw), '#define VERSION "([^"]+)"').Groups[1].Value
           $mac = [regex]::Match((Get-Content app\bloodify\build.sh -Raw), 'version=([0-9.]+)').Groups[1].Value
           if (-not $version -or $version -ne $mac) { throw "win/bloodify.c says $version, build.sh says $mac" }
-          $name = "Bloodify-$version-windows-x86_64.zip"
+          $revision = [regex]::Match((Get-Content app\bloodify\win\bloodify.c -Raw), '#define WIN_SUFFIX "-win\.([1-9][0-9]*)"').Groups[1].Value
+          if (!$revision) { throw 'Missing Windows revision' }
+          $preview = "$version-win.$revision"
+          if (!(Get-Content app\bloodify\draw\home.blood -Raw).Contains("Bloodify $preview`"")) { throw 'Settings version differs from the package' }
+          $updater = Get-Content app\bloodify\win\Check-Update.ps1 -Raw
+          if (!$updater.Contains("[version]'$version.$revision'")) { throw 'Updater version differs from the package' }
+          $name = "Bloodify-$preview-x64.zip"
           New-Item -ItemType Directory -Force out\release | Out-Null
           Compress-Archive out\Bloodify "out\release\$name"
           $hash = (Get-FileHash "out\release\$name" -Algorithm SHA256).Hash.ToLower()
           [IO.File]::WriteAllText("$PWD\out\release\$name.sha256", "$hash  $name`n")
           "name=$name" >> $env:GITHUB_OUTPUT
-      - uses: actions/upload-artifact@v7
+      - name: Start the packaged EXE with fresh and existing profiles
+        shell: pwsh
+        env:
+          PACKAGE: ${{ steps.pack.outputs.name }}
+        run: .\app\bloodify\win\Test-Package.ps1 -Archive "out\release\$env:PACKAGE"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.pack.outputs.name }}
           path: out/release/*
@@ -60,7 +73,9 @@ jobs:
           - { name: visuals, args: visuals/ear_tests.blood visuals/flash_tests.blood visuals/visual_tests.blood visuals/hlsl.blood visuals/d3d --timeout 300 }
     name: test (${{ matrix.name }})
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/windows-tools
       # The sound tests compare with what ffmpeg reads and writes.
       - if: startsWith(matrix.name, 'sound')
@@ -86,7 +101,9 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
       - uses: ./.github/actions/windows-tools
       - name: Every scene with the pretended Soloist
         shell: bash

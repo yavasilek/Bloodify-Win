@@ -24,6 +24,7 @@
 
 // The same as in `build.sh`; `release.sh` makes sure of it.
 #define VERSION "0.2.3"
+#define WIN_SUFFIX "-win.1"
 
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 float blood_ui_ui_scale(uint64_t host);
@@ -500,7 +501,7 @@ void bl_details(const uint8_t *why, size_t n) {
     LONG(WINAPI *ask)(OSVERSIONINFOW *) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
     OSVERSIONINFOW v = { .dwOSVersionInfoSize = sizeof v };
     if (ask) ask(&v);
-    int k = snprintf(t, sizeof t, "Bloodify %s, Windows %lu.%lu.%lu\r\n%.*s\r\nSteps, in seconds before now:\r\n", VERSION "-win.1", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber, (int)(n < 2000 ? n : 2000), (const char *)why);
+    int k = snprintf(t, sizeof t, "Bloodify %s, Windows %lu.%lu.%lu\r\n%.*s\r\nSteps, in seconds before now:\r\n", VERSION WIN_SUFFIX, v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber, (int)(n < 2000 ? n : 2000), (const char *)why);
     AcquireSRWLockShared(&g_lock);
     for (uint32_t i = g_step > 40 ? g_step - 40 : 0; i < g_step; i++) k += snprintf(t + k, sizeof t - (size_t)k, "%8.1f  %s\r\n", (double)(GetTickCount64() - g_steps[i % 40].at) / 1000, g_steps[i % 40].what);
     ReleaseSRWLockShared(&g_lock);

@@ -460,6 +460,21 @@ test "the strip around the search field moves the window, the field doesn't" {
     assert r.s.wishes.any({ w => w is .DragWindow })
 }
 
+test "the Windows settings button opens preferences without dragging or invoking commands" {
+    if !(std.os.target() is .Windows) { return }
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    r.s.russian = true
+    r.w.invalidate()
+    let x = r.s.side_w() + r.s.main_w() - 72.0
+    r.turn(look, .Move { x, y: 28.0 })
+    r.turn(look, .Down { x, y: 28.0 })
+    r.turn(look, .Up { x, y: 28.0 })
+    assert r.s.place is .Settings && r.s.palette is .None && !r.s.asking
+    assert !r.s.wishes.any({ w => w is .DragWindow })
+}
+
 test "a song that was started by itself or from a search names itself, a list its name" {
     let s = pretend_state()
     let cmds = ui.Cmds.new<Msg>()

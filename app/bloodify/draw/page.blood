@@ -163,7 +163,7 @@ fn draw_top(mut v: ui.View<Msg>, look: Look, s: State, off: f32, light: ui.Color
                 v.text("t", s.tr("Offline"), v.style(type_of(14.0, HALF, BRIGHT)))
             }
         }
-        if std.os.target() is .Windows && (!s.offline || s.main_w() > 580.0) {
+        if s.gear_shown() {
             icon(mut v, s.way(), "prefs", "gearshape.fill", "Settings", 32.0, 15.0, if s.place is .Settings { BRIGHT } else { DIM }, .Go(.Settings))
         }
         icon(mut v, s.way(), "cmd", "command", "Commands", 32.0, 13.0, DIM, .Palette)
