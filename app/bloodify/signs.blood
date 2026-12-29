@@ -54,6 +54,20 @@ priv fn pause_at(x: f32, y: f32) -> f32 {
     std.f32.sqrt(p * p + q * q) + std.f32.min(std.f32.max(a, b), 0.0) - 0.09
 }
 
+/// A plus in a ring, within -1 to 1; `one` is a pixel. Its bars are whole pixels wide and lie on whole pixels, or they would blur.
+priv fn plus_at(x: f32, y: f32, one: f32) -> f32 {
+    let n = std.f32.round(2.0 / one)
+    let wide = std.f32.round(n * 0.085)
+    // As even or as odd as the picture, whose middle is theirs.
+    if (wide.to_u64() + n.to_u64()) % 2 == 1 { wide += 1.0 }
+    let half = wide * 0.5 * one
+    let long = std.f32.round(n * 0.23) * one + (if n.to_u64() % 2 == 1 { 0.5 * one } else { 0.0 })
+    let thick = std.f32.max(1.5, n * 0.078) * one
+    let ring = (std.f32.sqrt(x * x + y * y) - (1.0 - 0.02 - thick * 0.5)).abs() - thick * 0.5
+    let bars = std.f32.min(std.f32.max(x.abs() - long, y.abs() - half), std.f32.max(y.abs() - long, x.abs() - half))
+    std.f32.min(ring, bars)
+}
+
 /// The pieces of the outline that one pixel has to do with: `near` may be the nearest to a point in it, `beside` lie at its height.
 priv fn near_pieces(line: Vec<(f32, f32)>, x: f32, y: f32, r: f32, mut near: Vec<u64>, mut beside: Vec<u64>) {
     near.clear()
@@ -74,9 +88,9 @@ priv fn near_pieces(line: Vec<(f32, f32)>, x: f32, y: f32, r: f32, mut near: Vec
     for k in 0..line.len() { if ds[k] <= least + 2.0 * r + 0.002 { near.push(k) } }
 }
 
-priv fn sample(name: str, line: Vec<(f32, f32)>, thick: f32, x: f32, y: f32, near: Vec<u64>, beside: Vec<u64>) -> f32 {
+priv fn sample(name: str, line: Vec<(f32, f32)>, thick: f32, one: f32, x: f32, y: f32, near: Vec<u64>, beside: Vec<u64>) -> f32 {
     match name {
-        "play" => play_at(x, y), "pause" => pause_at(x, y),
+        "play" => play_at(x, y), "pause" => pause_at(x, y), "plus" => plus_at(x, y, one),
         "hollow" => {
             // A little fatter than the outline and round at its point.
             let h = heart_at(line, x, y, near, beside) - 0.03
@@ -95,10 +109,12 @@ pub fn draw_sign(url: str, side: u32) -> Vec<u8> {
     let n = side.to_u64()
     let out: Vec<u8> = Vec.with_capacity(n * n * 4)
     let one = 2.0 / n.to_f32()
-    let heart = p[1] != "play" && p[1] != "pause"
+    let heart = p[1] == "heart" || p[1] == "hollow"
     let line = if heart { heart_line() } else { [] }
     // A line of a pixel and a half at least.
     let thick = std.f32.max(0.17, 1.5 * one)
+    // Thin lines have hardly a pixel that is all in: made as dark as the edges of what is filled they would look like stairs.
+    let eye: f32 = if p[1] == "hollow" || p[1] == "plus" { 1.3 } else { 1.9 }
     let r = one * 0.7072
     let all = [k for k in 0..line.len()]
     let near: Vec<u64> = []
@@ -113,7 +129,7 @@ pub fn draw_sign(url: str, side: u32) -> Vec<u8> {
                 same -= 1
                 cover = last
             } else {
-                let d = sample(p[1], line, thick, (i.to_f32() + 0.5) * one - 1.0, 1.0 - (j.to_f32() + 0.5) * one, all, all)
+                let d = sample(p[1], line, thick, one, (i.to_f32() + 0.5) * one - 1.0, 1.0 - (j.to_f32() + 0.5) * one, all, all)
                 let room = d.abs() - r - 0.001
                 if room > 0.0 {
                     cover = if d < 0.0 { 1.0 } else { 0.0 }
@@ -124,12 +140,12 @@ pub fn draw_sign(url: str, side: u32) -> Vec<u8> {
                     for k in 0u64..64 {
                         let x = (i.to_f32() + ((k % 8).to_f32() + 0.5) / 8.0) * one - 1.0
                         let y = 1.0 - (j.to_f32() + ((k / 8).to_f32() + 0.5) / 8.0) * one
-                        if sample(p[1], line, thick, x, y, near, beside) < 0.0 { cover += 1.0 / 64.0 }
+                        if sample(p[1], line, thick, one, x, y, near, beside) < 0.0 { cover += 1.0 / 64.0 }
                     }
                 }
             }
             // As much light as the eye takes for that part of the way between the two colours.
-            let a = if dark { std.f32.pow(cover, 1.9) } else { 1.0 - std.f32.pow(1.0 - cover, 1.9) }
+            let a = if dark { std.f32.pow(cover, eye) } else { 1.0 - std.f32.pow(1.0 - cover, 1.9) }
             out.push(((rgb >> 16) & 255).to_u8())
             out.push(((rgb >> 8) & 255).to_u8())
             out.push((rgb & 255).to_u8())

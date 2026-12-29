@@ -1,15 +1,19 @@
 # Bloodify для Windows
 
-**Русский** · [English](README.en.md) · [Выпуски Windows](https://github.com/yavasilek/bloodify/releases) · [Сборки и тесты](https://github.com/yavasilek/bloodify/actions)
+**Русский** · [English](README.en.md) · [Выпуски Windows](https://github.com/yavasilek/Bloodify-Win/releases) · [Сборки и тесты](https://github.com/yavasilek/Bloodify-Win/actions)
 
-Плеер на [Blood](https://github.com/anomalyco/blood) для музыки с компьютера и Spotify Premium. В основе — [ветка Windows оригинального Bloodify](https://github.com/awesamarth/bloodify/tree/efe1bcd318494e476a7a7bdbaf3be1c39fff9d36). Медиатека, интерфейс, очередь, эквалайзер и декодер Vorbis написаны на Blood. Системные функции Windows используют C и Win32.
+Плеер на [Blood](https://github.com/anomalyco/blood) для музыки с компьютера и Spotify Premium. В основе — [ветка Windows оригинального Bloodify](https://github.com/awesamarth/bloodify/tree/03c0e58fcd24b3549749cedb34d5161f44ed84a9). Медиатека, интерфейс, очередь, эквалайзер и декодер Vorbis написаны на Blood. Системные функции Windows используют C и Win32.
 
 ## Первый запуск
 
-1. На Windows 11 x64 с процессором, поддерживающим AVX2, скачайте архив Windows из [выпусков форка](https://github.com/yavasilek/bloodify/releases). Если выпуска ещё нет, ниже приведены команды сборки.
+1. Для Windows 11 x64 с поддержкой AVX2 скачайте [Bloodify-0.2.4-win.1-x64.zip](https://github.com/yavasilek/Bloodify-Win/releases/download/v0.2.4-win.1/Bloodify-0.2.4-win.1-x64.zip). В [описании выпуска](https://github.com/yavasilek/Bloodify-Win/releases/tag/v0.2.4-win.1) есть контрольная сумма SHA-256 и список изменений.
 2. Распакуйте всю папку и запустите **Bloodify.exe**. Оставьте рядом папку `fonts` и файл `icon.ico`. Установка и права администратора не нужны. Предварительная сборка не подписана Authenticode.
 3. На первом экране выберите **Слушать музыку с компьютера** и добавьте папку с MP3, FLAC, WAV или M4A. Для локальной музыки аккаунт не нужен. Для потоковой музыки выберите **Войти через Spotify**.
 4. Интерфейс Windows по умолчанию русский. Для переключения нажмите **English** на первом экране или откройте настройки шестерёнкой. Выбор сохраняется. Названия из Spotify, техническая диагностика и часть сообщений могут остаться на английском.
+
+Наведите указатель на значок Bloodify на панели задач, чтобы переключить трек или поставить воспроизведение на паузу. Подсказки повторяют выбранный язык приложения.
+
+Если Windows сообщает об отсутствии `VCRUNTIME140.dll`, установите [пакет Visual C++ x64 от Microsoft](https://learn.microsoft.com/ru-ru/cpp/windows/latest-supported-vc-redist?view=msvc-170).
 
 | Действие | Клавиши |
 | --- | --- |
@@ -30,7 +34,9 @@
 
 Профиль форка находится в `%LOCALAPPDATA%\Bloodify-Win`. Данные входа защищены Windows DPAPI. Форк не импортирует профиль другой сборки. Чтобы сменить компьютер или пользователя, войдите заново.
 
-Запустите **Check-Update.cmd** в папке программы. Проверка обращается к GitHub по вашему запросу. Для предварительных выпусков используются теги вида `v0.2.3-win.1`. При наличии более новой версии утилита предложит сохранить ZIP рядом с программой и сверит SHA-256 по данным GitHub. Контрольная сумма проверяет целостность архива, цифровой подписи у сборки нет. Если запуск сценариев ограничен политикой Windows, скачайте архив вручную со страницы выпусков.
+Если у вас сборка `0.2.3-win.1`, один раз скачайте новый архив вручную. После переименования репозитория в старой сборке остался прежний адрес проверки. Папка профиля не изменилась.
+
+Запустите **Check-Update.cmd** в папке программы. Проверка обращается к GitHub по вашему запросу. Для предварительных выпусков используются теги вида `v0.2.4-win.1`. При наличии более новой версии утилита предложит сохранить ZIP рядом с программой и сверит SHA-256 по данным GitHub. Контрольная сумма проверяет целостность архива, цифровой подписи у сборки нет. Если запуск сценариев ограничен политикой Windows, скачайте архив вручную со страницы выпусков.
 
 Закройте плеер, распакуйте новый архив в отдельную папку и запустите его. Настройки остаются в профиле. Перед сменой версии можно сохранить резервную копию профиля. Для отката оставьте предыдущую папку программы.
 
@@ -39,8 +45,8 @@
 Нужны Git, [Blood 0.0.23](https://github.com/anomalyco/blood/releases/tag/v0.0.23), LLVM 19 с Clang и lld-link, Visual Studio Build Tools с C++ и Windows SDK. В PowerShell выполните
 
 ```powershell
-git clone --branch windows https://github.com/yavasilek/bloodify.git
-cd bloodify
+git clone --branch windows https://github.com/yavasilek/Bloodify-Win.git
+cd Bloodify-Win
 blood pkg fetch
 blood test app/bloodify app/wire
 powershell -NoProfile -File app\bloodify\build.ps1

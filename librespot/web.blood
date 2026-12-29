@@ -16,14 +16,22 @@ pub fn fetch(r: Request, doing: str) -> Response needs { Web, Journal } fails { 
 /// The same for a request that is under way already. `what` is for the journal.
 priv fn fetch_end(h: u64, what: str, doing: str) -> Response needs { Web, Journal } fails { Error } {
     defer Web.drop(h)
-    while Web.going(h) is .Running { Web.wait(h, 1000) }
+    let body = whole_body(h)
     let status = Web.status(h)
-    let body: Vec<u8> = []
-    Web.take(h, mut body, std.u64.MAX)
-    while Web.take(h, mut body, std.u64.MAX) > 0 {}
     Journal.note("$what: ${if status == 0 { Web.why(h) } else { "HTTP $status, ${body.len()} bytes" }}")
     if Web.going(h) is .Failed { fail .Network { doing: doing.clone(), why: Web.why(h) } }
     Response { status, body, retry_after: std.num.parse_u64(Web.header(h, "Retry-After")) ?? 0 }
+}
+
+/// Everything that comes, until there is no more. It is taken as it comes: `Web.wait` doesn't rest while something lies there.
+priv fn whole_body(h: u64) -> Vec<u8> needs { Web } {
+    let body: Vec<u8> = []
+    while Web.going(h) is .Running {
+        Web.wait(h, 1000)
+        while Web.take(h, mut body, std.u64.MAX) > 0 {}
+    }
+    while Web.take(h, mut body, std.u64.MAX) > 0 {}
+    body
 }
 
 /// The address without its question part, which may hold a pass.

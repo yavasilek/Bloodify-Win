@@ -66,7 +66,7 @@ fn shots() -> u8 needs { ui.WindowHost, std.sys.Env, std.sys.Fs, std.sys.Stdio }
             load_cover(mut sh, mut look, "pretend:c$n", "app/bloodify/pretend/covers/c$n.jpg")
         }
         let base = pretend_state()
-        let pics: Vec<str> = ["home", "playlist", "liked", "album", "artist", "artist-wide", "artist-five", "artist-low", "artist-foot", "artist-life", "liked-by", "shelf", "keys", "credits", "search", "search-albums", "search-songs", "lyrics", "queue", "eq", "menu", "palette", "add", "drag", "dialog", "stage", "stage-words", "stage-look", "welcome", "no-entry", "guest", "search-none", "search-before", "no-list", "bright", "mosaic", "paused", "adder", "songmenu", "tip", "lib-all", "lib-custom", "lib-list", "lib-large", "lib-small", "lib-menu", "covers-only", "wide", "wide-now", "settings", "small", "scripts", "scrolled", "scrolling", "scrolled-narrow", "scrolled-panel", "scrolled-artist", "tint-light", "tint-grey", "folded", "solo-1", "solo-2", "solo-3", "solo-4", "solo-5", "solo-6", "halt-early", "early-page", "halt-account", "halt-now", "halt-slow"]
+        let pics: Vec<str> = ["home", "playlist", "liked", "album", "artist", "artist-wide", "artist-five", "artist-low", "row", "artist-foot", "artist-life", "liked-by", "shelf", "keys", "credits", "search", "search-albums", "search-songs", "lyrics", "queue", "eq", "menu", "palette", "add", "drag", "dialog", "stage", "stage-words", "stage-look", "welcome", "no-entry", "guest", "search-none", "search-before", "no-list", "bright", "mosaic", "paused", "adder", "songmenu", "tip", "lib-all", "lib-custom", "lib-list", "lib-large", "lib-small", "lib-menu", "covers-only", "wide", "wide-now", "settings", "small", "scripts", "scrolled", "scrolling", "scrolled-narrow", "scrolled-panel", "scrolled-artist", "tint-light", "tint-grey", "folded", "solo-1", "solo-2", "solo-3", "solo-4", "solo-5", "solo-6", "halt-early", "early-page", "halt-account", "halt-now", "halt-slow"]
         for name in only { if name.starts_with("tip:") { pics.push(name.clone()) } }
         for name in pics {
             if !only.is_empty() && !only.contains(name) { continue }
@@ -175,6 +175,10 @@ priv fn screen_of(mut s: State, name: str) {
         "artist-wide" => {
             s.go(.List("spotify:artist:p2"))
             if s.lib.list("spotify:artist:p2") is .Some(l) { s.lib.fresh(List { banner: "pretend:banner", ..l.to_owned() }) }
+        }
+        "row" => {
+            s.go(.List("spotify:playlist:p0"))
+            s.lit = .Some(1)
         }
         "artist-foot" | "artist-life" => {
             s.go(.List("spotify:artist:p2"))

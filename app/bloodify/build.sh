@@ -7,7 +7,7 @@ if [ "$1" = swap ]; then
   if pgrep -x Bloodify > /dev/null; then echo "Bloodify is still running"; exit 1; fi
   rm -rf out/Bloodify.app; mv out/Bloodify-next.app out/Bloodify.app; echo "out/Bloodify.app is the new one"; exit
 fi
-id=com.awesamarth.bloodify; version=0.2.3; new=out/.Bloodify.app; app=out/Bloodify.app; tmp=$(mktemp -d); trap 'rm -rf "$tmp" "$new"' EXIT
+id=com.awesamarth.bloodify; version=0.2.4; new=out/.Bloodify.app; app=out/Bloodify.app; tmp=$(mktemp -d); trap 'rm -rf "$tmp" "$new"' EXIT
 rm -rf "$new"; mkdir -p "$new/Contents/MacOS" "$new/Contents/Resources/fonts"
 # Optimized as a whole: a tenth less work while scrolling than module by module, and half a megabyte smaller.
 blood build --release --opt 2 --lto full bloodify.main -o "$new/Contents/MacOS/Bloodify"

@@ -67,7 +67,7 @@ pub linear struct Look {
 }
 fn Look.way(l: Look) -> Way { Way { still: false, k: l.k } }
 
-/// One of our own signs, drawn for exactly its pixels (`signs.blood`): "heart", "hollow", "play", "pause". The first time a
+/// One of our own signs, drawn for exactly its pixels (`signs.blood`): "heart", "hollow", "play", "pause", "plus". The first time a
 /// moment passes until it is there. `dark` says that it lies on something dark.
 fn sign(mut v: ui.View<Msg>, look: Look, key: str, name: str, box: f32, size: f32, rgb: u32, dark: bool) {
     let way = look.way()
@@ -79,7 +79,7 @@ fn sign(mut v: ui.View<Msg>, look: Look, key: str, name: str, box: f32, size: f3
     v.col(key, ui.Box { w: px(all / look.k), h: px(all / look.k), align: .Center, justify: .Center }) { v =>
         v.decorative()
         if !id.is_none() { v.image("i", ui.Size { w: px_ / look.k, h: px_ / look.k }, id) } else {
-            symbol(mut v, way, "f", match name { "heart" => "heart.fill", "hollow" => "heart", "pause" => "pause.fill", _ => "play.fill" }, box, size * 0.9, 2, ink(rgb))
+            symbol(mut v, way, "f", match name { "heart" => "heart.fill", "hollow" => "heart", "pause" => "pause.fill", "plus" => "plus.circle", _ => "play.fill" }, box, size * 0.9, 2, ink(rgb))
         }
     }
 }
@@ -91,6 +91,17 @@ fn heart(mut v: ui.View<Msg>, look: Look, s: State, key: str, on: bool, box: f32
     v.stack(key, ui.Box { w: px(box), h: px(box) }) { v =>
         unseen(mut v, "b", label, ui.Style { corners: .Circle, bg: .Some(ui.Color.clear()), hover_bg: .Some(white(0.09)), pressed_bg: .Some(white(0.16)) }, msg)
         sign(mut v, look, "i", if on { "heart" } else { "hollow" }, box, size, if on { if hot { BRIGHT } else { BLOOD } } else if hot { TEXT } else { DIM }, true)
+        v.decorative()
+    }
+    tip(mut v, label, hot)
+}
+
+/// A button with the plus in a ring.
+fn plus(mut v: ui.View<Msg>, look: Look, s: State, key: str, label: str, box: f32, size: f32, move msg: Msg) {
+    let hot = !s.rolling && v.hover_within(v.scope_id().child(key))
+    v.stack(key, ui.Box { w: px(box), h: px(box) }) { v =>
+        unseen(mut v, "b", label, ui.Style { corners: .Circle, bg: .Some(ui.Color.clear()), hover_bg: .Some(white(0.09)), pressed_bg: .Some(white(0.16)) }, msg)
+        sign(mut v, look, "i", "plus", box, size, if hot { TEXT } else { DIM }, true)
         v.decorative()
     }
     tip(mut v, label, hot)

@@ -136,7 +136,7 @@ pub fn CaptureCheck.look(c: CaptureCheck) -> Capture needs { Mac } {
     let _ = c.hum.write(hum)
     let st = c.tap.state()
     // Windows asks nobody, and its effects may take the hum away: there it is enough that it opens.
-    if st.open && (std.os.target() is .Windows || st.quiet_ms < 1000) { .Allowed } else if st.open_ms > 3000 { .Refused } else { .Waiting }
+    if st.open && (std.os.target() is .Windows || st.quiet_ms < 1000) { .Allowed } else if (std.os.target() is .Windows && st.error != 0) || st.open_ms > 3000 { .Refused } else { .Waiting }
 }
 
 pub fn CaptureCheck.tap_state(c: CaptureCheck) -> TapState needs { Mac } { c.tap.state() }

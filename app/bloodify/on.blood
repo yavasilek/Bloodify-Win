@@ -21,7 +21,7 @@ pub fn State.shelve(mut s: State) {
 priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     // Behind the page that asks for a sign-in nothing opens, by key or menu.
     if (s.who is .Out | .Waiting) && (m is .Go(_) | .NewList | .Palette | .Stage(_) | .Show(_) | .Equalizer | .FilterOpen | .AddFolder | .Toggle | .Next | .Previous) { return }
-    if !(m is .Tick | .Nothing | .Moved | .Quiet | .Scroll(_) | .SideScroll(_) | .RightScroll(_) | .WordsScroll { .. } | .WordsFollow(_) | .RollEnd(_) | .Hush(_) | .DragTo { .. } | .DragRoll | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .EdgeOver(_)) {
+    if !(m is .Tick | .Nothing | .Moved | .Quiet | .Scroll(_) | .SideScroll(_) | .RightScroll(_) | .WordsScroll { .. } | .WordsFollow(_) | .RollEnd(_) | .Hush(_) | .DragTo { .. } | .RowOver(_) | .DragRoll | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .EdgeOver(_)) {
         s.stirs += 1
         // Whatever is done, the name of the button has been read; one that was still to show doesn't.
         if !s.tip.label.is_empty() {
@@ -30,7 +30,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.tip.shown = false
         }
     }
-    if s.asking && !(m is .Tick | .Nothing | .Moved | .Quiet | .Go(.Search) | .Query(_) | .AskedMove(_) | .AskedPick | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .RollEnd(_) | .Hush(_) | .EdgeOver(_) | .DragTo { .. } | .Close) { s.asking = false }
+    if s.asking && !(m is .Tick | .Nothing | .Moved | .Quiet | .Go(.Search) | .Query(_) | .AskedMove(_) | .AskedPick | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .RollEnd(_) | .Hush(_) | .EdgeOver(_) | .DragTo { .. } | .RowOver(_) | .Close) { s.asking = false }
     if m is .Slide { .. } | .LookReset { s.looks.rev += 1 }
     if m is .SoloOpen | .SoloClose | .SoloGo | .SoloText(_) | .SoloDeaf | .SoloUse(_) | .SoloRekey | .SoloRemove | .SoloWaited {
         s.solo_on_(m, mut cmds)
@@ -42,7 +42,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.russian = !s.russian
             s.tip = Tip {}
         }
-        .OpenReleases => s.wishes.push(.Browse("https://github.com/yavasilek/bloodify/releases"))
+        .OpenReleases => s.wishes.push(.Browse("https://github.com/yavasilek/Bloodify-Win/releases"))
         .Go(p) => if p is .Search { s.ask(mut cmds) } else { s.go(p) }
         .Back => {
             let p = (try s.back.pop()).ok() ?? return
@@ -65,6 +65,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .RightScroll(dy) => s.right_scroll = std.f32.clamp(s.right_scroll + dy, 0.0, s.line_most())
         .Press { on, x, y, clicks, mods } => s.press(on, x, y, clicks, mods)
+        .RowOver(r) => s.lit = r
         .DragTo { x, y } => {
             s.drag_to(x, y)
             if s.edge_roll() != 0.0 && !s.edging {
@@ -420,7 +421,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.halt = .None
         }
         .CameBack => if s.solo.open && s.solo_step() == .Key && s.solo.text.is_empty() { s.wishes.push(.PasteKey) }
-        .HaltWhy => s.wishes.push(.Browse("https://github.com/yavasilek/bloodify/blob/windows/README.md#spotify"))
+        .HaltWhy => s.wishes.push(.Browse("https://github.com/yavasilek/Bloodify-Win/blob/windows/README.md#spotify"))
         .HaltDetails => {
             s.wishes.push(.Details)
             if s.halt is .Some(h) { s.halt = .Some(Halt { copied: true, ..h.clone() }) }
@@ -502,6 +503,7 @@ priv fn State.show(mut s: State, move p: Place) {
     s.close_all()
     s.sel = Set.new()
     s.cursor = .None
+    s.lit = .None
     s.filter = ""
     s.filtering = false
     s.matches = []
@@ -571,6 +573,8 @@ priv fn State.roll_on(mut s: State, mut cmds: ui.Cmds<Msg>) {
 
 priv fn State.scroll_to(mut s: State, y: f32) {
     let to = std.f32.clamp(y, 0.0, s.most())
+    // Another row comes under the pointer; which one, its next move tells.
+    if to != s.off() { s.lit = .None }
     s.scroll.insert(s.place.key(), to)
     s.find_more()
 }
@@ -628,6 +632,7 @@ priv fn State.find(mut s: State) {
     }
     if s.found.text == t && !s.found.busy && s.found.trouble.is_empty() { return }
     s.scroll.insert("search", 0.0)
+    s.lit = .None
     if s.finds.find_index({ f => f.text == t }) is .Some(i) {
         s.found = s.finds[i].clone()
         s.find_more()
@@ -940,6 +945,7 @@ priv fn State.drag_to(mut s: State, x: f32, y: f32) {
         d.live = d.live || (x - d.x0).abs() + (y - d.y0).abs() > DRAG_FROM && (!d.songs.is_empty() || !d.list.is_empty())
         d.x = x
         d.y = y
+        if d.live { s.lit = .None }
         s.drag = .Some(d)
     }
 }
@@ -1087,7 +1093,7 @@ priv fn State.right_click(mut s: State, move on: Spot, x: f32, y: f32) {
             } else {
                 items.push(Choice { label: if have { "Remove from your library" } else { "Add to your library" }, symbol: if have { "minus.circle" } else { "plus.circle" }, act: .Follow, line: true })
             }
-            if !(sort is .Artist) && !mine { items.push(Choice { label: "Start a radio", symbol: "dot.radiowaves.left.and.right", act: .Radio }) }
+            if !mine { items.push(Choice { label: "Start a radio", symbol: "dot.radiowaves.left.and.right", act: .Radio }) }
             if d.list.starts_with("spotify:") { items.push(Choice { label: "Copy the link", symbol: "link", act: .CopyLink }) }
             if mine { items.push(Choice { label: "Delete", symbol: "trash", act: .DeleteList, line: true, grave: true }) }
         }

@@ -62,6 +62,8 @@ pub enum Msg {
     RollEnd(u64)
     Press { on: Spot, x: f32, y: f32, clicks: u32, mods: ui.Mods }
     DragTo { x: f32, y: f32 }
+    /// The pointer came to another row of the page, or left them all.
+    RowOver(Option<u64>)
     LetGo { x: f32, y: f32 }
     DragOff
     /// What is dragged is held at the edge of a list, which rolls on.
@@ -539,6 +541,8 @@ pub struct State {
     pub went: [u64; 4] = [0, 0, 0, 0]
     /// Bytes of songs on the disk, once they were asked for.
     pub kept: Option<u64> = .None
+    /// The row of the page under the pointer, as the page's list last heard it.
+    pub lit: Option<u64> = .None
     /// Goes up with everything that happens and may be worth writing down.
     pub stirs: u64 = 0
     /// While the wheel turns, and a moment longer. `roll` counts the times, `rolled` the turns.

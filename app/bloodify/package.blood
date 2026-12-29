@@ -21,7 +21,7 @@ Package {
         windows: Link {
             c_sources: ["win/bloodify.c"]
             c_flags: ["-std=c23", "-O2", "-Wall", "-Wextra", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-DCOBJMACROS"]
-            libs: ["user32", "shell32", "shlwapi", "ole32", "uuid", "comctl32", "psapi", "runtimeobject", "shcore"]
+            libs: ["user32", "gdi32", "advapi32", "shell32", "shlwapi", "ole32", "uuid", "comctl32", "psapi", "runtimeobject", "shcore"]
         }
         macos: Link {
             c_sources: ["mac/bloodify.m"]

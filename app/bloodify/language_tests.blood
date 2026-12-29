@@ -43,5 +43,5 @@ test "commands are searchable in Russian and user playlist names stay verbatim" 
     s.palette_find("настройки")
     assert s.palette is .Some(p) && !p.found.is_empty() && p.found[0].msg is .Go(.Settings)
     on(mut s, .OpenReleases, mut c)
-    assert s.wishes.any({ x => x is .Browse(u) && u == "https://github.com/yavasilek/bloodify/releases" })
+    assert s.wishes.any({ x => x is .Browse(u) && u == "https://github.com/yavasilek/Bloodify-Win/releases" })
 }

@@ -47,6 +47,7 @@ pub extern service MacWindow {
     fn details(why: [u8]) = "bl_details"
     fn reveal(s: [u8]) = "bl_reveal"
     fn folder(russian: i32) = "bl_folder"
+    fn taskbar_language(russian: i32) = "bl_taskbar_language"
     fn busy(on: i32) = "bl_busy"
     /// Tells the other Bloodify on this Mac that this one plays now.
     fn playing() = "bl_playing"

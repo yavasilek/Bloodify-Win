@@ -2,7 +2,7 @@
 [CmdletBinding()]
 param([switch]$Download)
 $ErrorActionPreference = 'Stop'
-$CurrentVersion = [version]'0.2.3.1'
+$CurrentVersion = [version]'0.2.4.1'
 
 function Find-BloodifyUpdate {
     param([object[]]$Releases, [version]$Installed)
@@ -14,7 +14,7 @@ function Find-BloodifyUpdate {
         $version = [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3], [int]$Matches[4])
         if ($version -le $Installed -or ($best -and $version -le $best.Version)) { continue }
         $name = "Bloodify-$($tag.Substring(1))-x64.zip"
-        $uri = "https://github.com/yavasilek/bloodify/releases/download/$tag/$name"
+        $uri = "https://github.com/yavasilek/Bloodify-Win/releases/download/$tag/$name"
         $files = @($release.assets | Where-Object { $_.name -ceq $name })
         if ($files.Count -ne 1 -or $files[0].browser_download_url -cne $uri) { continue }
         if ($files[0].digest -cnotmatch '\Asha256:([0-9a-f]{64})\z') { continue }
@@ -31,7 +31,7 @@ function Confirm-BloodifyFile {
 }
 
 function Get-BloodifyReleases {
-    Invoke-RestMethod -Uri 'https://api.github.com/repos/yavasilek/bloodify/releases?per_page=100' -Headers @{
+    Invoke-RestMethod -Uri 'https://api.github.com/repos/yavasilek/Bloodify-Win/releases?per_page=100' -Headers @{
         'User-Agent'='Bloodify-Win-Updates'
         'Accept'='application/vnd.github+json'
     } -TimeoutSec 20 -MaximumRedirection 0

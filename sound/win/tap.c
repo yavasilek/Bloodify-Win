@@ -31,7 +31,8 @@
 struct sm_tap {
     DWORD pid;
     bool mute;
-    HANDLE wake, came;
+    HANDLE wake, came, cancel;
+    HANDLE thread;
     IMMDeviceEnumerator *all;
     IAudioClient *client;
     IAudioCaptureClient *capture;
@@ -138,30 +139,69 @@ static bool set_volume(struct sm_tap *t, float volume) {
 // ---- hearing it. From the Windows SDK 10.0.20348 on this stands in audioclientactivationparams.h.
 
 typedef struct { int kind; struct { DWORD pid; int mode; } loopback; } Wanted; // kind 1: process loopback; mode 0: with those below it
-typedef struct { IActivateAudioInterfaceCompletionHandler face; HANDLE done; } Waiter;
+typedef struct { IActivateAudioInterfaceCompletionHandler face; LONG refs; HANDLE done, cancel; } Waiter;
 
 static HRESULT STDMETHODCALLTYPE waiter_ask(IActivateAudioInterfaceCompletionHandler *h, REFIID id, void **out) {
     bool ours = IsEqualGUID(id, &IID_IUnknown) || IsEqualGUID(id, &id_done) || IsEqualGUID(id, &id_agile);
     *out = ours ? h : NULL;
+    if (ours) h->lpVtbl->AddRef(h);
     return ours ? S_OK : E_NOINTERFACE;
 }
-// It lives on the stack of the one who waits for it.
-static ULONG STDMETHODCALLTYPE waiter_count(IActivateAudioInterfaceCompletionHandler *h) { (void)h; return 1; }
+static ULONG STDMETHODCALLTYPE waiter_addref(IActivateAudioInterfaceCompletionHandler *h) {
+    return (ULONG)InterlockedIncrement(&((Waiter *)h)->refs);
+}
+static ULONG STDMETHODCALLTYPE waiter_release(IActivateAudioInterfaceCompletionHandler *h) {
+    Waiter *w = (Waiter *)h;
+    LONG left = InterlockedDecrement(&w->refs);
+    if (left == 0) {
+        if (w->done) CloseHandle(w->done);
+        free(w);
+    }
+    return (ULONG)left;
+}
 static HRESULT STDMETHODCALLTYPE waiter_done(IActivateAudioInterfaceCompletionHandler *h, IActivateAudioInterfaceAsyncOperation *o) { (void)o; SetEvent(((Waiter *)h)->done); return S_OK; }
-static IActivateAudioInterfaceCompletionHandlerVtbl waiter_table = {waiter_ask, waiter_count, waiter_count, waiter_done};
+static IActivateAudioInterfaceCompletionHandlerVtbl waiter_table = {waiter_ask, waiter_addref, waiter_release, waiter_done};
+
+static bool supports_process_loopback(void) {
+    static _Atomic int32_t cached = -1;
+    int32_t v = atomic_load_explicit(&cached, memory_order_relaxed);
+    if (v >= 0) return v != 0;
+    LONG(WINAPI *ask)(OSVERSIONINFOW *) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
+    OSVERSIONINFOW info = { .dwOSVersionInfoSize = sizeof info };
+    bool ok = !ask || (ask(&info) == 0 && info.dwBuildNumber >= 19041);
+    atomic_store_explicit(&cached, ok ? 1 : 0, memory_order_relaxed);
+    return ok;
+}
 
 static HRESULT open_capture(struct sm_tap *t) {
+    if (!supports_process_loopback()) return E_NOTIMPL;
     Wanted w = {1, {t->pid, 0}};
     PROPVARIANT p = {.vt = VT_BLOB, .blob = {sizeof w, (BYTE *)&w}};
-    Waiter waiter = {{&waiter_table}, CreateEventW(NULL, FALSE, FALSE, NULL)};
+    Waiter *waiter = calloc(1, sizeof *waiter);
+    if (!waiter) return E_OUTOFMEMORY;
+    waiter->face.lpVtbl = &waiter_table;
+    waiter->refs = 1;
+    // Manual reset: a callback may complete before the activating thread begins its wait.
+    waiter->done = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!waiter->done) { free(waiter); return HRESULT_FROM_WIN32(GetLastError()); }
+    waiter->cancel = t->cancel;
     IActivateAudioInterfaceAsyncOperation *o = NULL;
     IUnknown *made = NULL;
-    HRESULT e = ActivateAudioInterfaceAsync(L"VAD\\Process_Loopback", &id_client, &p, &waiter.face, &o), how = E_FAIL;
-    if (SUCCEEDED(e)) WaitForSingleObject(waiter.done, INFINITE);
-    if (SUCCEEDED(e)) e = o->lpVtbl->GetActivateResult(o, &how, &made);
+    HRESULT e = ActivateAudioInterfaceAsync(L"VAD\\Process_Loopback", &id_client, &p, &waiter->face, &o), how = E_FAIL;
+    if (SUCCEEDED(e)) {
+        // The initial reference protects the event throughout the wait, including a fast callback.
+        if (!o) e = E_FAIL;
+        HANDLE waits[2] = {waiter->done, waiter->cancel};
+        DWORD wr = WaitForMultipleObjects(2, waits, FALSE, 5000);
+        if (SUCCEEDED(e) && wr != WAIT_OBJECT_0) {
+            if (o) { o->lpVtbl->Release(o); o = NULL; }
+            e = HRESULT_FROM_WIN32(wr == WAIT_OBJECT_0 + 1 ? ERROR_CANCELLED : ERROR_TIMEOUT);
+        }
+    }
+    waiter->face.lpVtbl->Release(&waiter->face);
+    if (SUCCEEDED(e) && o) e = o->lpVtbl->GetActivateResult(o, &how, &made);
     if (SUCCEEDED(e)) e = how;
     LET_GO(o);
-    CloseHandle(waiter.done);
     if (SUCCEEDED(e)) e = made->lpVtbl->QueryInterface(made, &id_client, (void **)&t->client);
     LET_GO(made);
     WAVEFORMATEX f = {.wFormatTag = WAVE_FORMAT_IEEE_FLOAT, .nChannels = 2, .nSamplesPerSec = RATE, .nAvgBytesPerSec = RATE * 8, .nBlockAlign = 8, .wBitsPerSample = 32};
@@ -212,11 +252,13 @@ static DWORD WINAPI run(void *arg) {
             WaitForSingleObject(t->wake, INFINITE);
             continue;
         }
-        HRESULT e = t->client ? take_in(t) : open_capture(t);
+        HRESULT e = t->closing ? HRESULT_FROM_WIN32(ERROR_CANCELLED) : t->client ? take_in(t) : open_capture(t);
         t->error = FAILED(e) ? e : 0;
         if (FAILED(e)) {
             close_capture(t);
-            WaitForSingleObject(t->wake, 1000); // not over and over
+            // Unsupported capture rests until closed; other failures can try again after a second.
+            bool unavailable = (e == E_NOTIMPL || e == E_NOINTERFACE) && !supports_process_loopback();
+            WaitForSingleObject(t->wake, unavailable ? INFINITE : 1000);
             continue;
         }
         // It gets its place in the mixer only when it plays, and another one on another output. That is heard here too, so
@@ -234,10 +276,6 @@ static DWORD WINAPI run(void *arg) {
     LET_GO(t->all);
     if (pro) AvRevertMmThreadCharacteristics(pro);
     if (process) CloseHandle(process);
-    CloseHandle(t->wake);
-    CloseHandle(t->came);
-    free(t->ring);
-    _aligned_free(t);
     if (SUCCEEDED(com)) CoUninitialize();
     return 0;
 }
@@ -253,10 +291,12 @@ struct sm_tap *sm_tap_new(int32_t pid, bool mute) {
     if (t->ring && pid <= 0) return t;
     t->wake = CreateEventW(NULL, FALSE, FALSE, NULL);
     t->came = CreateEventW(NULL, FALSE, FALSE, NULL);
-    HANDLE thread = t->ring && t->wake && t->came ? CreateThread(NULL, 0, run, t, 0, NULL) : NULL;
-    if (thread) { CloseHandle(thread); return t; }
+    t->cancel = CreateEventW(NULL, TRUE, FALSE, NULL);
+    t->thread = t->ring && t->wake && t->came && t->cancel ? CreateThread(NULL, 0, run, t, 0, NULL) : NULL;
+    if (t->thread) return t;
     if (t->wake) CloseHandle(t->wake);
     if (t->came) CloseHandle(t->came);
+    if (t->cancel) CloseHandle(t->cancel);
     free(t->ring);
     _aligned_free(t);
     return NULL;
@@ -265,11 +305,17 @@ struct sm_tap *sm_tap_new(int32_t pid, bool mute) {
 void sm_tap_free(struct sm_tap *t) {
     if (!t) return;
     if (!t->wake) { free(t->ring); _aligned_free(t); return; }
-    // Its thread ends it. The event may be gone as soon as `closing` is seen, so it is told by a copy.
-    HANDLE wake = NULL;
-    DuplicateHandle(GetCurrentProcess(), t->wake, GetCurrentProcess(), &wake, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    // Join the reader's only producer before its ring or events become inaccessible.
     t->closing = true;
-    if (wake) { SetEvent(wake); CloseHandle(wake); }
+    SetEvent(t->wake);
+    SetEvent(t->cancel);
+    WaitForSingleObject(t->thread, INFINITE);
+    CloseHandle(t->thread);
+    CloseHandle(t->wake);
+    CloseHandle(t->came);
+    CloseHandle(t->cancel);
+    free(t->ring);
+    _aligned_free(t);
 }
 
 uint64_t sm_tap_read(struct sm_tap *t, float *out, size_t samples) {

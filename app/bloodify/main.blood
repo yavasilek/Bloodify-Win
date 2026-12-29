@@ -138,7 +138,8 @@ pub fn run_app(move mode: Mode, each: (u64, State) -> bool) -> u8 needs { libres
 
         s.ended(d.state)
         // Nobody waits for the network when the person has said goodbye.
-        if !mode.quiet { MacWindow.leave() }
+        // Windows closes through its workers' normal joins so capture and speakers can clean up.
+        if !mode.quiet && !(std.os.target() is .Windows) { MacWindow.leave() }
         let _ = deck.try_send(.Quit)
         let _ = library.try_send(.Quit)
         let _ = screen.try_send(.Quit)
@@ -152,6 +153,7 @@ pub fn run_app(move mode: Mode, each: (u64, State) -> bool) -> u8 needs { libres
         let _ = t4.join()
         let _ = t7.join()
         let _ = t5.join()
+        if !mode.quiet && std.os.target() is .Windows { MacWindow.leave() }
     }
     out
 }
@@ -170,6 +172,7 @@ priv fn window_loop(
     defer look.close()
     let l = Lines { line: (0, 0, 0), line_at: (0, 0), hands: Hands.new(), keeper: Keeper.new(s), size: (0, 0), shown: (0, false, 0) }
     let dressed = false
+    let taskbar_ru = s.russian
     let turns: u64 = 0
     let script: u64 = 0
     let slot = ui.ExternalSlot { raw: 1 }
@@ -251,6 +254,10 @@ priv fn window_loop(
         turns += 1
         // The window has drawn what the layers leave, or no longer show.
         l.tell_line(s, d, look.apart, line_new, t)
+        if !bare && (std.os.target() is .Windows) && (!dressed || taskbar_ru != s.russian) {
+            taskbar_ru = s.russian
+            MacWindow.taskbar_language(if taskbar_ru { 1 } else { 0 })
+        }
         if !dressed && r.is_open(ui.app.MAIN) {
             dressed = true
             let _ = r.with_window(ui.app.MAIN) { mut w => set_type(mut w, kind, d.fonts) }

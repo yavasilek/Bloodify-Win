@@ -2,7 +2,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/Check-Update.ps1"
 function New-Preview([string]$Tag) {
     $name = "Bloodify-$($Tag.Substring(1))-x64.zip"
-    $uri = "https://github.com/yavasilek/bloodify/releases/download/$Tag/$name"
+    $uri = "https://github.com/yavasilek/Bloodify-Win/releases/download/$Tag/$name"
     [pscustomobject]@{tag_name=$Tag; prerelease=$true; draft=$false; assets=@(
         [pscustomobject]@{name=$name; browser_download_url=$uri; digest='sha256:' + ('f'*64)}
     )}
@@ -10,10 +10,15 @@ function New-Preview([string]$Tag) {
 function Assert-Blocked($Release) {
     if (Find-BloodifyUpdate -Releases @($Release) -Installed $CurrentVersion) { throw "Unexpected update $($Release.tag_name)" }
 }
-$a = New-Preview 'v0.2.3-win.2'
-$b = New-Preview 'v0.2.3-win.10'
+$a = New-Preview 'v0.2.4-win.2'
+$b = New-Preview 'v0.2.4-win.10'
 if ((Find-BloodifyUpdate -Releases @($b,$a) -Installed $CurrentVersion).Tag -cne $b.tag_name) { throw 'Version order' }
-foreach ($tag in @('v0.2.3-win.1','v0.2.2-win.99','v0.2.4','v0.2.4-win.0','v1.2.3-win.2/../')) { Assert-Blocked (New-Preview $tag) }
+foreach ($tag in @('v0.2.4-win.1','v0.2.3-win.99','v0.2.4','v0.2.4-win.0','v1.2.3-win.2/../')) { Assert-Blocked (New-Preview $tag) }
+$previous = New-Preview 'v0.2.4-win.1'
+if ((Find-BloodifyUpdate -Releases @($previous) -Installed ([version]'0.2.3.1')).Tag -cne $previous.tag_name) { throw 'Migration from 0.2.3' }
+$oldName = New-Preview $b.tag_name
+$oldName.assets[0].browser_download_url = $oldName.assets[0].browser_download_url.Replace('Bloodify-Win/', 'bloodify/')
+Assert-Blocked $oldName
 $a.prerelease = $false; Assert-Blocked $a
 $a.prerelease = $true; $a.draft = $true; Assert-Blocked $a
 $a.draft = $false
