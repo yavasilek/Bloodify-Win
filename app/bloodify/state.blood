@@ -30,6 +30,8 @@ pub enum Spot {
 }
 
 pub enum Msg {
+    SwitchLanguage
+    OpenReleases
     Nothing
     /// Once a second while a song is loading.
     Waited
@@ -394,6 +396,7 @@ pub struct Slider { pub name: str, pub label: str, pub min: f32, pub max: f32, p
 pub const FROM_COVER: str = "~cover"
 
 pub struct State {
+    pub russian: bool = false
     pub lib: Library = Library {}
     pub queue: Queue = Queue {}
     pub who: Who = .Asking

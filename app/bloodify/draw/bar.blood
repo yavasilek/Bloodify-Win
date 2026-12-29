@@ -21,7 +21,7 @@ fn draw_vein(mut v: ui.View<Msg>, look: Look, s: State, w: f32) {
     let x = if apart { 0.0 } else { at * w }
     let thick: f32 = if hot { 6.0 } else { 3.0 }
     v.stack("vein", ui.Box { w: px(w), h: px(16.0) }) { v =>
-        v.button_box("b", "Place in the song", .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), font: ui.Font.sized(0.0, 0) }), .SeekBy(10))
+        v.button_box("b", s.tr("Place in the song"), .Fill, .Fill, v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets.zero(), font: ui.Font.sized(0.0, 0) }), .SeekBy(10))
         v.describe(0, "${clock(s.play.at_ms)}")
         v.on_drag { e => match e.kind { .Cancel => .None, .End => .Some(.Seek(e.ratio_x())), _ => .Some(.Slide { name: "vein", to: e.ratio_x() }) } }
         v.on_key(.Left, ui.Mods {}, .SeekBy(-5))
@@ -49,7 +49,7 @@ fn draw_transport(mut v: ui.View<Msg>, look: Look, s: State, big: f32) {
         if !s.slim() { switch(mut v, s.way(), "mix", "shuffle", if s.queue.shuffle { "Shuffle is on" } else { "Shuffle" }, lamp(s.queue.shuffle), 36.0, 17.0, .Shuffle) }
         icon(mut v, s.way(), "back", "backward.fill", "Previous", 40.0, 19.0, TEXT, .Previous)
         v.stack("play", ui.Box { w: px(big), h: px(big), style: st }) { v =>
-            unseen(mut v, "b", if s.play.on { "Pause" } else { "Play" }, ui.Style { corners: .Circle, bg: .Some(ui.Color.clear()) }, .Toggle)
+            unseen(mut v, "b", if s.play.on { s.tr("Pause") } else { s.tr("Play") }, ui.Style { corners: .Circle, bg: .Some(ui.Color.clear()) }, .Toggle)
             if s.play.loading {
                 spinner(mut v, "wait", big, ink(BACK))
             } else {
@@ -134,7 +134,7 @@ fn draw_parts(mut v: ui.View<Msg>, look: Look, s: State, side: f32) {
                 v.col("w", ui.Box { w: .Hug, max_w: std.f32.max(side - if s.slim() { 134.0 } else { 190.0 }, 60.0) }) { v =>
                     words_button(mut v, "t", song.name, type_of(16.0, MEDIUM, TEXT), .Act(.Album))
                     if s.play.loading && s.play.waited >= WAIT_LONG && !song.uri.starts_with("file:") {
-                        line(mut v, "b", if s.play.waited < 12 { "Waiting for Spotify…" } else { "Still waiting for Spotify…" }, .Hug, type_of(14.0, REGULAR, DIM))
+                        line(mut v, "b", if s.play.waited < 12 { s.tr("Waiting for Spotify…") } else { s.tr("Still waiting for Spotify…") }, .Hug, type_of(14.0, REGULAR, DIM))
                     } else if s.play.trouble.is_empty() {
                         artists(mut v, "b", song, type_of(14.0, REGULAR, DIM), std.f32.max(side - if s.slim() { 134.0 } else { 190.0 }, 60.0))
                     } else {
@@ -145,7 +145,7 @@ fn draw_parts(mut v: ui.View<Msg>, look: Look, s: State, side: f32) {
                 heart(mut v, look, s, "like", on, 36.0, 20.0, .LikeNow)
                 if !s.slim() { icon(mut v, s.way(), "add", "plus.circle", "Add to playlist", 36.0, 19.0, DIM, .Adder { songs: [s.play.song ?? 0], x: side - 60.0, y: s.h - BAR_H }) }
             } else {
-                line(mut v, "none", "Nothing plays yet", .Fill, type_of(14.5, REGULAR, FAINT))
+                line(mut v, "none", s.tr("Nothing plays yet"), .Fill, type_of(14.5, REGULAR, FAINT))
             }
         }
         v.on_input { move e => match e.kind { .Down { button: .Right, .. } => .Send(.RightClick { on: .Now, x: e.rect.x + e.x, y: e.rect.y + e.y }), _ => .Pass } }

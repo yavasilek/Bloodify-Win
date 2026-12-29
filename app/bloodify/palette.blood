@@ -63,7 +63,11 @@ fn commands(s: State) -> Vec<Hit> {
         Hit { label: "Keyboard shortcuts", symbol: "keyboard", keys: "?", msg: .AllKeys },
         Hit { label: "Settings", symbol: "gearshape.fill", keys: "⌘,", msg: .Go(.Settings) },
     ]
-    for h in mut all { h.keys = s.key_here(h.keys) }
+    for h in mut all {
+        h.keys = s.key_here(h.keys)
+        h.label = if h.msg is .Go(.List(u)) && u == LOCAL { s.list_title(u, h.label) } else { s.tr(h.label) }
+        h.note = s.tr(h.note)
+    }
     all
 }
 
@@ -106,8 +110,8 @@ pub fn State.palette_find(mut s: State, text: str) {
         if found.len() == 40 { break }
         found.push(h.clone())
     }
-    if adding.is_empty() && !text.trim().is_empty() { found.push(Hit { label: "Search for \"${text.trim()}\"", symbol: "magnifyingglass", msg: .SearchFor(text.trim()) }) }
-    if !adding.is_empty() { found.push(Hit { label: "New playlist", symbol: "plus", msg: .NewListOf(adding.clone()) }) }
+    if adding.is_empty() && !text.trim().is_empty() { found.push(Hit { label: if s.russian { "Искать «${text.trim()}»" } else { "Search for \"${text.trim()}\"" }, symbol: "magnifyingglass", msg: .SearchFor(text.trim()) }) }
+    if !adding.is_empty() { found.push(Hit { label: s.tr("New playlist"), symbol: "plus", msg: .NewListOf(adding.clone()) }) }
     s.palette = .Some(Palette { text: text.clone(), at: 0, adding, found })
 }
 

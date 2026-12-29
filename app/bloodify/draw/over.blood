@@ -39,7 +39,7 @@ fn draw_choices(mut v: ui.View<Msg>, s: State, items: Vec<Choice>) {
             v.row_ix(i, ui.Box { h: px(34.0), gap: 10.0, align: .Center, pad: ui.Insets.xy(10.0, 0.0), style: v.style(ui.Style { radius: 7.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(if c.grave { ink(BLOOD) } else { white(0.1) }) }) }) { v =>
                 v.on_click(.Act(c.act))
                 symbol(mut v, s.way(), "i", c.symbol, 20.0, 14.0, 2, ink(if c.grave { BRIGHT } else { DIM }))
-                line(mut v, "t", c.label, .Fill, type_of(14.5, REGULAR, TEXT))
+                line(mut v, "t", if subs { c.label.clone() } else { s.tr(c.label) }, .Fill, type_of(14.5, REGULAR, TEXT))
                 if !c.keys.is_empty() { word(mut v, "k", c.keys, type_of(14.5, REGULAR, FAINT)) }
                 if c.more { symbol(mut v, s.way(), "m", "chevron.right", 14.0, 11.0, 2, ink(FAINT)) }
             }
@@ -63,23 +63,23 @@ fn draw_adder(mut v: ui.View<Msg>, look: Look, s: State, a: Adder) {
     float(mut v, "adder", x, y, ADDER_W, h) { v =>
         v.col("in", ui.Box { h: .Fill, pad: ui.Insets { left: 14.0, top: 12.0, right: 14.0, bottom: 0.0 } }) { v =>
             v.row("top", ui.Box { h: px(30.0), align: .Center }) { v =>
-                line(mut v, "t", if a.songs.len() == 1 { "Add to playlist" } else { "Add ${songs(a.songs.len())} to playlist" }, .Fill, type_of(14.0, HALF, DIM))
+                line(mut v, "t", if a.songs.len() == 1 { s.tr("Add to playlist") } else { if s.russian { "В плейлист · ${s.track_count(a.songs.len())}" } else { "Add ${songs(a.songs.len())} to playlist" } }, .Fill, type_of(14.0, HALF, DIM))
                 if !a.done { spinner(mut v, "s", 22.0, ink(BLOOD)) }
             }
-            field(mut v, s.way(), "find", "Find a playlist", a.text, 0.0, "magnifyingglass") { move t => .AdderText(t) }
+            field(mut v, s.way(), "find", s.tr("Find a playlist"), a.text, 0.0, "magnifyingglass") { move t => .AdderText(t) }
             v.row("new", ui.Box { h: px(48.0), gap: 14.0, align: .Center, pad: ui.Insets.xy(8.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ui.Color.clear()), hover_bg: .Some(white(0.07)) }) }) { v =>
                 v.on_click(.NewListOf(a.songs.clone()))
                 symbol(mut v, s.way(), "i", "plus", 24.0, 17.0, 1, ink(TEXT))
-                line(mut v, "t", "New playlist", .Fill, type_of(16.0, REGULAR, TEXT))
+                line(mut v, "t", s.tr("New playlist"), .Fill, type_of(16.0, REGULAR, TEXT))
             }
             v.rect("l", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(white(0.08)) }) })
             v.scroll("lists", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 10.0 } }) { v =>
-                for (key, title, those) in [("had", "Saved in", had.clone()), ("rest", "Recently updated", rest.clone())] {
+                for (key, title, those) in [("had", s.tr("Saved in"), had.clone()), ("rest", s.tr("Recently updated"), rest.clone())] {
                     if those.is_empty() { continue }
                     v.row(key, ui.Box { h: px(36.0), align: .End, pad: ui.Insets { left: 6.0, top: 0.0, right: 0.0, bottom: 6.0 } }) { v => line(mut v, "t", title, .Fill, type_of(13.0, HALF, FAINT)) }
                     for i in those { draw_tick(mut v, look, s, a, i) }
                 }
-                if rows == 0 { v.text("none", "No playlist of yours is called that", v.style(type_of(14.0, REGULAR, FAINT))) }
+                if rows == 0 { v.text("none", s.tr("No playlist of yours is called that"), v.style(type_of(14.0, REGULAR, FAINT))) }
             }
         }
     }
@@ -97,7 +97,7 @@ priv fn draw_tick(mut v: ui.View<Msg>, look: Look, s: State, a: Adder, i: u64) {
         draw_face(mut v, look, q, 46.0, 5.0)
         v.col("w", ui.Box { gap: 0.0 }) { v =>
             line(mut v, "n", q.name, .Fill, type_of(16.0, REGULAR, if known { TEXT } else { DIM }))
-            line(mut v, "b", if n > 0 && !all { "$n of ${a.songs.len()} in it" } else { songs(long) }, .Fill, type_of(14.0, REGULAR, DIM))
+            line(mut v, "b", if n > 0 && !all { if s.russian { "Уже в нём $n из ${a.songs.len()}" } else { "$n of ${a.songs.len()} in it" } } else { s.track_count(long) }, .Fill, type_of(14.0, REGULAR, DIM))
         }
         if all { symbol(mut v, s.way(), "on", "checkmark.circle.fill", 28.0, 20.0, 1, ink(BLOOD)) } else if known { symbol(mut v, s.way(), "off", "circle", 28.0, 20.0, 0, ink(FAINT)) }
     }
@@ -113,7 +113,7 @@ fn draw_palette(mut v: ui.View<Msg>, look: Look, s: State, p: Palette) {
         v.col("in", ui.Box { h: .Fill }) { v =>
             v.row("ask", ui.Box { h: px(60.0), gap: 8.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { v =>
                 symbol(mut v, s.way(), "i", if p.adding.is_empty() { "command" } else { "text.badge.plus" }, 22.0, 16.0, 2, ink(BLOOD))
-                v.field("q", if p.adding.is_empty() { "Play, find, do" } else { "Add ${songs(p.adding.len())} to" }, p.text, ui.FieldSpec { h: px(40.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border_w: 0.0, color: .Some(ink(TEXT)), caret_ink: .Some(ink(BRIGHT)), pad: in_field(6.0, 40.0, 20.0), font: ui.Font.sized(20.0, MEDIUM) }) }) { move t => .PaletteText(t) }
+                v.field("q", if p.adding.is_empty() { s.tr("Play, find, do") } else { if s.russian { "Добавить в плейлист · ${s.track_count(p.adding.len())}" } else { "Add ${songs(p.adding.len())} to" } }, p.text, ui.FieldSpec { h: px(40.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()), border_w: 0.0, color: .Some(ink(TEXT)), caret_ink: .Some(ink(BRIGHT)), pad: in_field(6.0, 40.0, 20.0), font: ui.Font.sized(20.0, MEDIUM) }) }) { move t => .PaletteText(t) }
                 v.on_key(.Down, ui.Mods {}, .PaletteMove(true))
                 v.on_key(.Up, ui.Mods {}, .PaletteMove(false))
                 v.on_key(.Enter, ui.Mods {}, .PalettePick(p.at))
@@ -162,20 +162,20 @@ fn draw_dialog(mut v: ui.View<Msg>, s: State, d: Dialog) {
     let h: f32 = match d { .Make { .. } => 190.0, .Words { .. } => 244.0, .Delete { .. } => 180.0, .Keys | .Credits | .Life => 0.0 }
     float(mut v, "dialog", (s.w - w) * 0.5, (s.h - h) * 0.4, w, h) { v =>
         v.col("in", ui.Box { h: .Fill, gap: 12.0, pad: ui.Insets.all(24.0) }) { v =>
-            let (title, ok): (str, str) = match d { .Make { .. } => ("New playlist", "Create"), .Words { .. } => ("Edit details", "Save"), .Delete { name, .. } => ("Delete $name?", "Delete"), .Keys | .Credits | .Life => ("", "") }
+            let (title, ok): (str, str) = match d { .Make { .. } => (s.tr("New playlist"), s.tr("Create")), .Words { .. } => (s.tr("Edit details"), s.tr("Save")), .Delete { name, .. } => (if s.russian { "Удалить «$name»?" } else { "Delete $name?" }, s.tr("Delete")), .Keys | .Credits | .Life => ("", "") }
             line(mut v, "t", title, .Fill, type_of(21.0, BOLD, TEXT))
             v.describe_heading()
             match d {
-                .Make { name, .. } => big_field(mut v, "name", "Name", name) { move t => .DialogText(t) }
+                .Make { name, .. } => big_field(mut v, "name", s.tr("Name"), name) { move t => .DialogText(t) }
                 .Words { name, about, .. } => {
-                    big_field(mut v, "name", "Name", name) { move t => .DialogText(t) }
-                    big_field(mut v, "about", "A few words about it", about) { move t => .DialogAbout(t) }
+                    big_field(mut v, "name", s.tr("Name"), name) { move t => .DialogText(t) }
+                    big_field(mut v, "about", s.tr("A few words about it"), about) { move t => .DialogAbout(t) }
                 }
-                .Delete { .. } => v.text("a", "It leaves your library. Undo brings it back.", v.style(type_of(14.5, REGULAR, DIM)))
+                .Delete { .. } => v.text("a", s.tr("It leaves your library. Undo brings it back."), v.style(type_of(14.5, REGULAR, DIM)))
                 .Keys | .Credits | .Life => {}
             }
             v.row("deeds", ui.Box { h: .Fill, gap: 10.0, align: .End, justify: .End }) { v =>
-                pill(mut v, "no", "Cancel", "", false, .Close)
+                pill(mut v, "no", s.tr("Cancel"), "", false, .Close)
                 pill(mut v, "yes", ok, "", true, .DialogOk)
             }
         }
@@ -193,7 +193,7 @@ fn draw_credits(mut v: ui.View<Msg>, s: State) {
         v.col("in", ui.Box { h: .Fill, pad: ui.Insets { left: 0.0, top: 24.0, right: 0.0, bottom: 20.0 } }) { v =>
             v.row("head", ui.Box { h: px(58.0), pad: ui.Insets { left: 28.0, top: 0.0, right: 20.0, bottom: 0.0 } }) { v =>
                 v.col("w", ui.Box { gap: 2.0 }) { v =>
-                    line(mut v, "t", "Credits", .Fill, type_of(21.0, BOLD, TEXT))
+                    line(mut v, "t", s.tr("Credits"), .Fill, type_of(21.0, BOLD, TEXT))
                     v.describe_heading()
                     line(mut v, "s", c.song, .Fill, type_of(14.5, REGULAR, DIM))
                 }
@@ -269,7 +269,7 @@ fn draw_keys(mut v: ui.View<Msg>, s: State) {
     float(mut v, "keys", (s.w - w) * 0.5, std.f32.max((s.h - h) * 0.4, 8.0), w, h) { v =>
         v.col("in", ui.Box { h: .Fill, pad: ui.Insets { left: 32.0, top: 24.0, right: 24.0, bottom: 20.0 } }) { v =>
             v.row("head", ui.Box { h: px(40.0), align: .Center }) { v =>
-                line(mut v, "t", "Keyboard shortcuts", .Fill, type_of(21.0, BOLD, TEXT))
+                line(mut v, "t", s.tr("Keyboard shortcuts"), .Fill, type_of(21.0, BOLD, TEXT))
                 v.describe_heading()
                 icon(mut v, s.way(), "x", "xmark", "Close", 32.0, 12.0, DIM, .Close)
             }
@@ -292,11 +292,11 @@ fn draw_keys(mut v: ui.View<Msg>, s: State) {
 fn draw_halt(mut v: ui.View<Msg>, s: State, h: Halt) {
     let no = h.refused != .No
     let (title, text): (str, str) = match h.refused {
-        .Account if h.early => ("Spotify doesn't let this account play here", "You can still play everything in Bloodify, with Soloist: a small helper from Spotify that runs in the background. It takes a minute to set up.")
-        .Account if s.solo_here() && !s.solo.on => ("Spotify won't let this account play here", "Spotify is closing the way Bloodify gets songs, for more and more accounts. You can keep listening in Bloodify with Soloist, a small helper from Spotify that runs in the background.")
-        .Account => ("Spotify won't let this account play here", "Spotify is closing the way Bloodify gets songs, for more and more accounts. Your library and your own files still work.")
-        .Now => ("Spotify is refusing songs right now", "This passes, mostly within a few minutes. Your library and your own files still work.")
-        .No => ("This song doesn't play", if h.why.ends_with(".") { h.why.clone() } else { "${h.why}." })
+        .Account if h.early => (s.tr("Spotify doesn't let this account play here"), s.tr("You can still play everything in Bloodify, with Soloist: a small helper from Spotify that runs in the background. It takes a minute to set up."))
+        .Account if s.solo_here() && !s.solo.on => (s.tr("Spotify won't let this account play here"), s.tr("Spotify is closing the way Bloodify gets songs, for more and more accounts. You can keep listening in Bloodify with Soloist, a small helper from Spotify that runs in the background."))
+        .Account => (s.tr("Spotify won't let this account play here"), s.tr("Spotify is closing the way Bloodify gets songs, for more and more accounts. Your library and your own files still work."))
+        .Now => (s.tr("Spotify is refusing songs right now"), s.tr("This passes, mostly within a few minutes. Your library and your own files still work."))
+        .No => (s.tr("This song doesn't play"), if h.why.ends_with(".") { h.why.clone() } else { "${h.why}." })
     }
     let w = std.f32.min(520.0, s.w - 48.0)
     let st = type_of(15.0, REGULAR, DIM)
@@ -311,16 +311,16 @@ fn draw_halt(mut v: ui.View<Msg>, s: State, h: Halt) {
             v.spacer("g20", .Fill, px(20.0))
             v.row("deeds", ui.Box { h: px(36.0), gap: 10.0 }) { v =>
                 let solo = no && s.solo_here() && !s.solo.on
-                if solo { pill(mut v, "solo", if s.solo.done { "Use Soloist" } else { "Set up Soloist" }, "", true, if s.solo.done { .SoloUse(true) } else { .SoloOpen }) }
-                if h.early { pill(mut v, "later", "Not now", "", false, .HaltClose) } else { pill(mut v, "again", "Try again", "", !solo, .HaltAgain) }
-                if no && !solo { pill(mut v, "who", "Use another account", "", false, .HaltAccount) }
+                if solo { pill(mut v, "solo", if s.solo.done { s.tr("Use Soloist") } else { s.tr("Set up Soloist") }, "", true, if s.solo.done { .SoloUse(true) } else { .SoloOpen }) }
+                if h.early { pill(mut v, "later", s.tr("Not now"), "", false, .HaltClose) } else { pill(mut v, "again", s.tr("Try again"), "", !solo, .HaltAgain) }
+                if no && !solo { pill(mut v, "who", s.tr("Use another account"), "", false, .HaltAccount) }
             }
             v.spacer("g14", .Fill, px(14.0))
             v.row("more", ui.Box { h: px(20.0), gap: 18.0 }) { v =>
                 let quiet = type_of(14.0, MEDIUM, FAINT)
-                if no && s.solo_here() && !s.solo.on { words_button(mut v, "who", "Use another account", quiet, .HaltAccount) }
-                if no { words_button(mut v, "why", "Why?", quiet, .HaltWhy) }
-                words_button(mut v, "copy", if h.copied { "Copied" } else { "Copy details" }, quiet, .HaltDetails)
+                if no && s.solo_here() && !s.solo.on { words_button(mut v, "who", s.tr("Use another account"), quiet, .HaltAccount) }
+                if no { words_button(mut v, "why", s.tr("Why?"), quiet, .HaltWhy) }
+                words_button(mut v, "copy", if h.copied { s.tr("Copied") } else { s.tr("Copy details") }, quiet, .HaltDetails)
             }
         }
         v.row("x", ui.Box { h: px(44.0), justify: .End, pad: ui.Insets.all(12.0) }) { v => icon(mut v, s.way(), "close", "xmark", "Close", 28.0, 13.0, DIM, .HaltClose) }
@@ -330,13 +330,14 @@ fn draw_halt(mut v: ui.View<Msg>, s: State, h: Halt) {
 fn draw_toasts(mut v: ui.View<Msg>, s: State) {
     if s.toasts.is_empty() { return }
     let t = s.toasts[s.toasts.len() - 1]
-    let wide = v.measure_text(t.text, ui.Font.sized(14.5, MEDIUM))
+    let message = s.tr(t.text)
+    let wide = v.measure_text(message, ui.Font.sized(14.5, MEDIUM))
     let w = std.f32.min(wide + (if t.undo { 116.0 } else { 44.0 }), 640.0)
     float(mut v, "toast", (s.w - w) * 0.5, s.h - (if s.stage { 90.0 } else { BAR_H + 62.0 }), w, 44.0) { v =>
         v.row("r", ui.Box { h: .Fill, gap: 12.0, align: .Center, pad: ui.Insets.xy(20.0, 0.0) }) { v =>
-            line(mut v, "t", t.text, .Fill, type_of(14.5, MEDIUM, if t.grave { BRIGHT } else { TEXT }))
+            line(mut v, "t", message, .Fill, type_of(14.5, MEDIUM, if t.grave { BRIGHT } else { TEXT }))
             v.describe(0, "")
-            if t.undo { pill_small(mut v, "undo", "Undo", .Undo) }
+            if t.undo { pill_small(mut v, "undo", s.tr("Undo"), .Undo) }
         }
     }
 }
@@ -350,16 +351,17 @@ fn draw_dragged(mut v: ui.View<Msg>, s: State, d: Drag) {
 
 fn draw_tip(mut v: ui.View<Msg>, s: State) {
     if !s.tip.shown || s.tip.label.is_empty() { return }
-    let keys = s.key_here(key_of(s.tip.label))
+    let keys = s.tr(s.key_here(key_of(s.tip.label)))
     let st = type_of(13.0, MEDIUM, TEXT)
-    let w = wide(mut v, s.tip.label, st) + 22.0 + (if keys.is_empty() { 0.0 } else { wide(mut v, keys, st) + 10.0 })
+    let label = s.tr(s.tip.label)
+    let w = wide(mut v, label, st) + 22.0 + (if keys.is_empty() { 0.0 } else { wide(mut v, keys, st) + 10.0 })
     let h: f32 = 30.0
     let x = s.way().snap(std.f32.clamp(s.tip.x - w * 0.5, 6.0, s.w - w - 6.0))
     let y = s.way().snap(if s.tip.top > h + 40.0 { s.tip.top - h - 6.0 } else { s.tip.bottom + 6.0 })
     v.col("tip", ui.Box { w: px(x + w), h: px(y + h), pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { v =>
         v.decorative()
         v.row("p", ui.Box { w: px(w), h: px(h), gap: 10.0, align: .Center, pad: ui.Insets.xy(11.0, 0.0), style: v.style(ui.Style { radius: 8.0, bg: .Some(ink(0x2b2224)), border_w: 1.0, border: .Some(white(0.12)), shadow_blur: 16.0, shadow_dy: 5.0, shadow_alpha: 0.5 }) }) { v =>
-            word(mut v, "t", s.tip.label, st)
+            word(mut v, "t", label, st)
             if !keys.is_empty() { word(mut v, "k", keys, type_of(13.0, MEDIUM, DIM)) }
         }
     }

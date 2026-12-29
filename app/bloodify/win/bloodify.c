@@ -97,15 +97,15 @@ uint64_t bl_path(uint8_t *out, size_t room) {
 // The panel runs its own loop until it is closed, so it has a thread of its own: the music's clock goes on meanwhile.
 static _Atomic bool g_choosing;
 static DWORD WINAPI choose(void *arg) {
-    (void)arg;
+    const bool russian = (uintptr_t)arg != 0;
     HRESULT com = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
     IFileOpenDialog *d = NULL;
     IShellItemArray *all = NULL;
     DWORD n = 0;
     if (SUCCEEDED(CoCreateInstance(&CLSID_FileOpenDialog, NULL, CLSCTX_INPROC_SERVER, &IID_IFileOpenDialog, (void **)&d))) {
         d->lpVtbl->SetOptions(d, FOS_PICKFOLDERS | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM);
-        d->lpVtbl->SetTitle(d, L"Choose folders with songs");
-        d->lpVtbl->SetOkButtonLabel(d, L"Add");
+        d->lpVtbl->SetTitle(d, russian ? L"Выберите папки с музыкой" : L"Choose folders with songs");
+        d->lpVtbl->SetOkButtonLabel(d, russian ? L"Добавить" : L"Add");
         if (SUCCEEDED(d->lpVtbl->Show(d, g_window)) && SUCCEEDED(d->lpVtbl->GetResults(d, &all))) all->lpVtbl->GetCount(all, &n);
     }
     for (DWORD i = 0; i < n; i++) {
@@ -126,9 +126,9 @@ static DWORD WINAPI choose(void *arg) {
     atomic_store(&g_choosing, false);
     return 0;
 }
-void bl_folder(void) {
+void bl_folder(int32_t russian) {
     if (atomic_exchange(&g_choosing, true)) return;
-    HANDLE t = CreateThread(NULL, 0, choose, NULL, 0, NULL);
+    HANDLE t = CreateThread(NULL, 0, choose, (void *)(uintptr_t)(russian != 0), 0, NULL);
     if (t) CloseHandle(t); else atomic_store(&g_choosing, false);
 }
 
@@ -309,7 +309,7 @@ void bl_art(const uint8_t *rgba, size_t n, uint32_t side) {
 static bool place_file(wchar_t *out, size_t room) {
     wchar_t home[MAX_PATH];
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", home, MAX_PATH);
-    return n && n < MAX_PATH && _snwprintf_s(out, room, _TRUNCATE, L"%ls\\Bloodify\\window", home) > 0;
+    return n && n < MAX_PATH && _snwprintf_s(out, room, _TRUNCATE, L"%ls\\Bloodify-Win\\window", home) > 0;
 }
 static void keep_place(void) {
     WINDOWPLACEMENT p = { .length = sizeof p };
@@ -384,9 +384,9 @@ int32_t bl_setup(uint64_t host) {
 }
 
 int32_t bl_alone(void) {
-    CreateMutexW(NULL, FALSE, L"Local\\com.awesamarth.bloodify");
+    CreateMutexW(NULL, FALSE, L"Local\\io.github.yavasilek.bloodify.win");
     if (GetLastError() != ERROR_ALREADY_EXISTS) return 1;
-    HWND w = FindWindowW(L"BloodUiWindowClass", L"Bloodify");
+    HWND w = FindWindowW(L"BloodUiWindowClass", L"Bloodify Win");
     if (!w) return 0;
     if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
     SetForegroundWindow(w);
@@ -500,7 +500,7 @@ void bl_details(const uint8_t *why, size_t n) {
     LONG(WINAPI *ask)(OSVERSIONINFOW *) = (void *)GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlGetVersion");
     OSVERSIONINFOW v = { .dwOSVersionInfoSize = sizeof v };
     if (ask) ask(&v);
-    int k = snprintf(t, sizeof t, "Bloodify %s, Windows %lu.%lu.%lu\r\n%.*s\r\nSteps, in seconds before now:\r\n", VERSION, v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber, (int)(n < 2000 ? n : 2000), (const char *)why);
+    int k = snprintf(t, sizeof t, "Bloodify %s, Windows %lu.%lu.%lu\r\n%.*s\r\nSteps, in seconds before now:\r\n", VERSION "-win.1", v.dwMajorVersion, v.dwMinorVersion, v.dwBuildNumber, (int)(n < 2000 ? n : 2000), (const char *)why);
     AcquireSRWLockShared(&g_lock);
     for (uint32_t i = g_step > 40 ? g_step - 40 : 0; i < g_step; i++) k += snprintf(t + k, sizeof t - (size_t)k, "%8.1f  %s\r\n", (double)(GetTickCount64() - g_steps[i % 40].at) / 1000, g_steps[i % 40].what);
     ReleaseSRWLockShared(&g_lock);

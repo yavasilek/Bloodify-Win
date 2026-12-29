@@ -20,7 +20,7 @@ pub fn Type.title_scale(t: Type) -> f32 { match t { .System => 0.8, .Geist => 0.
 
 /// Gives the window its type. `dir` holds the fonts that come with the app; they are under the Open Font License.
 pub fn set_type(mut sh: ui.Window, t: Type, dir: str) needs { ui.WindowHost } {
-    let system = ".AppleSystemUIFont"
+    let system = if std.os.target() is .Windows { "Segoe UI" } else { ".AppleSystemUIFont" }
     for (face, weight, file) in [(REGULAR, 0u8, "regular"), (MEDIUM, 1, "medium"), (HALF, 2, "half"), (BOLD, 3, "bold"), (DIGITS, 0, "regular")] {
         if !(t is .Geist | .SerifGeist) || !sh.font(face, "$dir/geist-$file.ttf", weight) { let _ = sh.font(face, system, weight) }
     }
@@ -149,6 +149,7 @@ fn Way.snap(w: Way, x: f32) -> f32 { if w.k > 0.0 { std.f32.round(x * w.k) / w.k
 /// The signs that the toolkit doesn't know on Windows, in the system's own font of them.
 fn fluent(name: str) -> Option<str> {
     .Some(match name {
+        "gearshape.fill" => "\u{E713}",
         "heart.fill" => "\u{EB52}", "heart" => "\u{EB51}", "heart.slash" => "\u{EA92}",
         "shuffle" => "\u{E8B1}", "repeat" => "\u{E8EE}", "repeat.1" => "\u{E8ED}", "forward.fill" => "\u{E893}", "backward.fill" => "\u{E892}",
         "speaker.slash.fill" => "\u{E74F}", "speaker.wave.1.fill" => "\u{E993}", "speaker.wave.2.fill" => "\u{E995}",

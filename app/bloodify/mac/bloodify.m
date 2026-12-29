@@ -762,7 +762,8 @@ void bl_browse(const uint8_t *s, uint64_t n) {
     NSURL *u = [NSURL URLWithString:str(s, n)];
     if (u && [u.scheme isEqual:@"https"]) dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:u]; });
 }
-void bl_folder(void) {
+void bl_folder(int32_t russian) {
+    (void)russian;
     NSOpenPanel *p = [NSOpenPanel openPanel];
     p.canChooseDirectories = YES; p.canChooseFiles = NO; p.allowsMultipleSelection = YES;
     p.prompt = @"Add"; p.message = @"Choose folders with songs";

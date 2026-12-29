@@ -1,0 +1,47 @@
+namespace bloodify
+
+test "language is stored independently from the guest mode and old settings are readable" {
+    let s = State { russian: true }
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .Guest, mut c)
+    let saved = std.json.encode(s.saved())
+    let .Some(data) = (try std.json.decode<Saved>(saved)).ok() else { assert false; return }
+    let next = State {}
+    next.restore(data)
+    assert next.russian && next.guest && next.place == .List(LOCAL)
+    on(mut next, .SwitchLanguage, mut c)
+    assert !next.russian && next.saved().language == "en" && next.guest
+    s.restore(next.saved())
+    assert !s.russian && s.tr("Settings") == "Settings"
+    s.russian = true
+    s.restore(Saved {})
+    assert s.russian
+}
+
+test "Russian quantities keep the teens, singular and plural distinct" {
+    let s = State { russian: true }
+    assert s.track_count(0) == "0 треков"
+    assert s.track_count(1) == "1 трек"
+    assert s.track_count(2) == "2 трека"
+    assert s.track_count(11) == "11 треков"
+    assert s.track_count(14) == "14 треков"
+    assert s.track_count(21) == "21 трек"
+    assert s.track_count(112) == "112 треков"
+    assert s.time_span(3_660_000) == "1 ч 1 мин"
+    s.russian = false
+    assert s.track_count(21) == "21 songs"
+}
+
+test "commands are searchable in Russian and user playlist names stay verbatim" {
+    let s = State { russian: true, who: .Guest }
+    let c = ui.Cmds.new<Msg>()
+    assert s.list_title("spotify:playlist:p0", "Home") == "Home"
+    assert s.list_title(LIKED, "Liked Songs") == "Любимые треки"
+    assert s.list_title(LOCAL, "On This PC") == "На этом ПК"
+    assert s.tr("Unknown") == "Unknown"
+    on(mut s, .Palette, mut c)
+    s.palette_find("настройки")
+    assert s.palette is .Some(p) && !p.found.is_empty() && p.found[0].msg is .Go(.Settings)
+    on(mut s, .OpenReleases, mut c)
+    assert s.wishes.any({ x => x is .Browse(u) && u == "https://github.com/yavasilek/bloodify/releases" })
+}

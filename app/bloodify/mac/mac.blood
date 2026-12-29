@@ -46,7 +46,7 @@ pub extern service MacWindow {
     /// Copies what helps to find out why nothing plays.
     fn details(why: [u8]) = "bl_details"
     fn reveal(s: [u8]) = "bl_reveal"
-    fn folder() = "bl_folder"
+    fn folder(russian: i32) = "bl_folder"
     fn busy(on: i32) = "bl_busy"
     /// Tells the other Bloodify on this Mac that this one plays now.
     fn playing() = "bl_playing"

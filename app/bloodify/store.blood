@@ -10,6 +10,7 @@ pub struct SortKept { pub list: str, pub by: u64, pub down: bool }
 
 @derive(std.Json)
 pub struct Saved {
+    pub language: str = ""
     pub place: str = "home"
     /// 0 where the slider was still the root of the loudness, 1 since each part of it is as many dB.
     pub taper: u64 = 0
@@ -65,6 +66,7 @@ pub struct Kept { pub songs: Vec<Song>, pub side: Vec<Side>, pub lists: Vec<List
 
 pub fn State.saved(s: State) -> Saved {
     let x = Saved {
+        language: if s.russian { "ru" } else { "en" },
         place: s.place.key(), taper: 1, zoom: s.zoom.to_f64(), volume: s.volume.to_f64(), eq: [s.eq.preamp], eq_on: s.eq_on, preset: s.preset, shuffle: s.queue.shuffle,
         repeat: match s.queue.repeat { .Off => 0, .All => 1, .One => 2 }, right: match s.right { .None => 0, .Queue => 1, .Lyrics => 2, .Now => 3 }, panel: s.panel,
         kind: KINDS.find_index({ x => x == s.browse.kind }) ?? 0, whose: match s.browse.whose { .Anyone => 0, .Mine => 1, .Spotify => 2 }, by: ORDERS.find_index({ x => x == s.browse.by }) ?? 0, shape: SHAPES.find_index({ x => x == s.browse.shape }) ?? 0,
@@ -95,6 +97,7 @@ pub fn State.saved(s: State) -> Saved {
 }
 
 pub fn State.restore(mut s: State, x: Saved) {
+    if x.language == "ru" || x.language == "en" { s.russian = x.language == "ru" }
     for n in x.songs { if s.lib.songs.find(n.uri) is .None { let _ = s.lib.songs.put(n.clone()) } }
     let at = std.f32.clamp(x.volume.to_f32(), 0.0, 1.0)
     s.volume = if x.taper == 0 { place_of_loudness(at * at) } else { at }

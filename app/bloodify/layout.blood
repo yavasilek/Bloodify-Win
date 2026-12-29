@@ -233,7 +233,7 @@ pub fn State.page(s: State) -> Page {
             let n = if s.open_shelf() is .Some(x) { x.cards.len() } else { 0 }
             Page { hero: PAGE_TOP + 96.0, shelves: [size + 74.0 for _ in 0..(n + k - 1) / k] }
         }
-        .Settings => Page { hero: 1543.0 + s.folders.len().to_f32() * 40.0 }
+        .Settings => Page { hero: 1543.0 + (if std.os.target() is .Windows { 138.0 } else { 0.0 }) + s.folders.len().to_f32() * 40.0 }
         .List(_) => {
             let shelves: Vec<f32> = []
             if s.sees_more() { shelves.push(SEE_H) }

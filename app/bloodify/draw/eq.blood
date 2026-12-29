@@ -12,7 +12,7 @@ fn draw_eq(mut v: ui.View<Msg>, s: State) {
     float(mut v, "eq", s.w - EQ_W - 16.0, s.h - BAR_H - EQ_H - 14.0, EQ_W, EQ_H) { v =>
         v.col("in", ui.Box { h: .Fill, pad: ui.Insets { left: 24.0, top: 16.0, right: 24.0, bottom: 18.0 } }) { v =>
             v.row("top", ui.Box { h: px(36.0), gap: 10.0, align: .Center }) { v =>
-                line(mut v, "t", "Equalizer", .Fill, type_of(19.0, BOLD, TEXT))
+                line(mut v, "t", s.tr("Equalizer"), .Fill, type_of(19.0, BOLD, TEXT))
                 ui.kit.switch(mut v, "on", "", s.eq_on, Msg.EqOn, .Dark)
                 icon(mut v, s.way(), "x", "xmark", "Close", 30.0, 12.0, DIM, .Equalizer)
             }
@@ -25,7 +25,7 @@ fn draw_eq(mut v: ui.View<Msg>, s: State) {
 fn draw_eq_page(mut v: ui.View<Msg>, look: Look, s: State) {
     v.col("h", ui.Box { h: .Fill, max_w: 900.0, pad: ui.Insets { left: 32.0, top: PAGE_TOP, right: 32.0, bottom: 0.0 } }) { v =>
         v.row("top", ui.Box { h: px(64.0), gap: 16.0, align: .Center }) { v =>
-            v.text_box("t", "Equalizer", .Fill, px(64.0), v.style(type_of(46.0 * look.title, TITLES, 0xffffff)))
+            v.text_box("t", s.tr("Equalizer"), .Fill, px(64.0), v.style(type_of(46.0 * look.title, TITLES, 0xffffff)))
             v.describe_heading()
             ui.kit.switch(mut v, "on", "", s.eq_on, Msg.EqOn, .Dark)
         }
@@ -93,7 +93,7 @@ fn draw_curve(mut v: ui.View<Msg>, s: State, w: f32, h: f32) {
                 let on = s.preset == i
                 v.row_ix(i, ui.Box { h: px(28.0), align: .Center, justify: .Center, style: v.style(ui.Style { corners: .Capsule, bg: .Some(if on { ink(BLOOD) } else { white(0.07) }), hover_bg: .Some(if on { ink(BRIGHT) } else { white(0.14) }) }) }) { v =>
                     v.on_click(.EqPreset(i))
-                    v.text("t", preset_name(i), v.style(type_of(14.0, HALF, if on { 0xffffff } else { 0xc9bfc1 })))
+                    v.text("t", s.tr(preset_name(i)), v.style(type_of(14.0, HALF, if on { 0xffffff } else { 0xc9bfc1 })))
                 }
             }
         }

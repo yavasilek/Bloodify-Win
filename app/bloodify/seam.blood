@@ -3,7 +3,7 @@ namespace bloodify
 
 /// How it was the last time. The first start has nothing to remember, and a file that can't be read is as good as none.
 pub fn State.started(dir: str) -> State needs { std.sys.Fs, std.sys.Clock } {
-    let s = State { today_ms: std.time.wall_ns() / 1_000_000 }
+    let s = State { russian: std.os.target() is .Windows, today_ms: std.time.wall_ns() / 1_000_000 }
     if (try std.sys.Fs.read_text("$dir/library.json")).ok() is .Some(t) { if (try std.json.decode<Kept>(t)).ok() is .Some(k) { s.recall(k) } }
     if (try std.sys.Fs.read_text("$dir/state.json")).ok() is .Some(t) { if (try std.json.decode<Saved>(t)).ok() is .Some(k) { s.restore(k) } }
     if (try std.sys.Fs.read_text("$dir/place.json")).ok() is .Some(t) { if (try std.json.decode<Standing>(t)).ok() is .Some(k) { s.stand(k) } }

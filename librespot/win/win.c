@@ -452,9 +452,9 @@ static bool key_path(const uint8_t *s, size_t sn, const uint8_t *a, size_t an, w
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", home, MAX_PATH);
     bool ok = w && v && n && n < MAX_PATH;
     if (ok) {
-        _snwprintf_s(out, room, _TRUNCATE, L"%ls\\Bloodify", home);
+        _snwprintf_s(out, room, _TRUNCATE, L"%ls\\Bloodify-Win", home);
         CreateDirectoryW(out, NULL);
-        ok = _snwprintf_s(out, room, _TRUNCATE, L"%ls\\Bloodify\\%ls-%ls.key", home, w, v) > 0;
+        ok = _snwprintf_s(out, room, _TRUNCATE, L"%ls\\Bloodify-Win\\%ls-%ls.key", home, w, v) > 0;
     }
     free(w);
     free(v);

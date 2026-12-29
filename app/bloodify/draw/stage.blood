@@ -12,7 +12,7 @@ fn draw_stage(mut v: ui.View<Msg>, look: Look, s: State) {
             v.col("words", ui.Box { w: px(wide), h: px(s.h - 236.0 * shown), pad: ui.Insets { left: s.w * 0.05, top: 0.0, right: 0.0, bottom: 0.0 } }) { v => draw_words(mut v, look, s, wide - s.w * 0.05, s.h - 236.0 * shown, std.f32.clamp(s.w * 0.034, 28.0, 60.0)) }
         }
         if s.solo.now && s.solo.settled is .No && s.looks.trouble.is_empty() {
-            v.col("deaf", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v => v.text("t", "Bloodify can't hear Soloist, so there is no picture. Settings has a way.", v.style(ui.Style { color: .Some(ink(DIM)), font: ui.Font.aligned(15.5, MEDIUM, .Center) })) }
+            v.col("deaf", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v => v.text("t", s.tr("Bloodify can't hear Soloist, so there is no picture. Settings has a way."), v.style(ui.Style { color: .Some(ink(DIM)), font: ui.Font.aligned(15.5, MEDIUM, .Center) })) }
         }
         if !s.looks.trouble.is_empty() {
             v.col("bad", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v =>
@@ -71,7 +71,7 @@ fn draw_look_panel(mut v: ui.View<Msg>, s: State) {
     let h = std.f32.min(118.0 + n.to_f32() * 40.0 + x.sliders.len().to_f32() * 46.0 + 20.0, s.h - 260.0)
     float(mut v, "looks", s.w - 340.0 - 24.0, 24.0, 340.0, h) { v =>
         v.scroll("in", ui.Box { h: .Fill, pad: ui.Insets { left: 14.0, top: 14.0, right: 14.0, bottom: 14.0 } }) { v =>
-            line(mut v, "t", "Visualizer", .Fill, type_of(17.0, BOLD, TEXT))
+            line(mut v, "t", s.tr("Visualizer"), .Fill, type_of(17.0, BOLD, TEXT))
             gap(mut v, "g", 8.0)
             for i in 0..n {
                 let on = i == s.looks.at
@@ -103,8 +103,8 @@ fn draw_look_panel(mut v: ui.View<Msg>, s: State) {
                 }
             }
             v.row("end", ui.Box { gap: 8.0, align: .Center }) { v =>
-                if x.sliders.len() > 0 { pill_small(mut v, "reset", "As it was", .LookReset) }
-                pill_small(mut v, "own", "Add your own", .OwnVisuals)
+                if x.sliders.len() > 0 { pill_small(mut v, "reset", s.tr("As it was"), .LookReset) }
+                pill_small(mut v, "own", s.tr("Add your own"), .OwnVisuals)
             }
         }
     }

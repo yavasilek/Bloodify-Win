@@ -90,15 +90,19 @@ fn draw_welcome(mut v: ui.View<Msg>, look: Look, s: State) {
         v.text("t", "Bloodify", v.style(ui.Style { color: .Some(ink(0xffffff)), font: ui.Font.aligned(68.0 * look.title, TITLES, .Center) }))
         gap(mut v, "g1", 10.0)
         let waiting = s.who is .Waiting
-        v.text("a", if !s.no_entry.is_empty() { s.no_entry } else if waiting { "Say yes on Spotify's page in your browser" } else { "Sign in to get your music" }, v.style(ui.Style { color: .Some(ink(if s.no_entry.is_empty() { TEXT } else { BRIGHT })), font: ui.Font.aligned(18.0, REGULAR, .Center) }))
+        v.text("a", if !s.no_entry.is_empty() { s.no_entry } else if waiting { s.tr("Say yes on Spotify's page in your browser") } else { s.tr("Sign in to get your music") }, v.style(ui.Style { color: .Some(ink(if s.no_entry.is_empty() { TEXT } else { BRIGHT })), font: ui.Font.aligned(18.0, REGULAR, .Center) }))
         if !waiting && s.no_entry.is_empty() {
             gap(mut v, "gp", 6.0)
-            v.text("p", "You'll need Spotify Premium", v.style(ui.Style { color: .Some(ink(DIM)), font: ui.Font.aligned(15.0, REGULAR, .Center) }))
+            v.text("p", s.tr("You'll need Spotify Premium"), v.style(ui.Style { color: .Some(ink(DIM)), font: ui.Font.aligned(15.0, REGULAR, .Center) }))
         }
         gap(mut v, "g2", 30.0)
-        if waiting { spinner(mut v, "s", 44.0, ink(BLOOD)) } else { pill(mut v, "in", "Sign in with Spotify", "", true, .SignIn) }
+        if waiting { spinner(mut v, "s", 44.0, ink(BLOOD)) } else { pill(mut v, "in", s.tr("Sign in with Spotify"), "", true, .SignIn) }
         gap(mut v, "g3", 14.0)
-        if !waiting { words_button(mut v, "guest", on_pc("Only play the songs on this Mac"), type_of(14.5, REGULAR, DIM), .Guest) }
+        if !waiting { words_button(mut v, "guest", on_pc(s.tr("Only play the songs on this Mac")), type_of(14.5, REGULAR, DIM), .Guest) }
+        if std.os.target() is .Windows {
+            gap(mut v, "langGap", 20.0)
+            words_button(mut v, "language", s.other_language(), type_of(14.5, MEDIUM, TEXT), .SwitchLanguage)
+        }
     }
 }
 

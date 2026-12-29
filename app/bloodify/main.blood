@@ -32,7 +32,7 @@ pub struct Mode {
 priv fn usual_dirs() -> (str, str) needs { std.sys.Env } {
     if std.os.target() is .Windows {
         let home = std.sys.Env.var("LOCALAPPDATA") ?? "."
-        return ("$home/Bloodify", "$home/Bloodify/cache")
+        return ("$home/Bloodify-Win", "$home/Bloodify-Win/cache")
     }
     let home = std.sys.Env.var("HOME") ?? "/tmp"
     ("$home/Library/Application Support/Bloodify", "$home/Library/Caches/Bloodify")
@@ -165,7 +165,7 @@ priv fn window_loop(
     MacWindow.before()
     let r = if bare { ui.app.Runner.open_headless<ui.app.Main, Msg>() } else { ui.app.Runner.open<ui.app.Main, Msg>() }
     defer r.close()
-    let kind: Type = .SerifGeist
+    let kind: Type = if std.os.target() is .Windows { .System } else { .SerifGeist }
     let look = Look { covers: Covers.new(), visual: ui.ImageId.none(), level: 0.0, title: kind.title_scale() }
     defer look.close()
     let l = Lines { line: (0, 0, 0), line_at: (0, 0), hands: Hands.new(), keeper: Keeper.new(s), size: (0, 0), shown: (0, false, 0) }
@@ -236,7 +236,7 @@ priv fn window_loop(
         let on_ = r.next(
             mut s,
             { s, mut sh =>
-                sh.window_with(ui.app.MAIN, "Bloodify", ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(mode.w, mode.h), min: .Some(ui.app.Size.new(960.0, 620.0)), visible: !mode.window } })
+                sh.window_with(ui.app.MAIN, if std.os.target() is .Windows { "Bloodify Win" } else { "Bloodify" }, ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(mode.w, mode.h), min: .Some(ui.app.Size.new(960.0, 620.0)), visible: !mode.window } })
                 sh.on_change { i => .Resized { w: i.w, h: i.h, focused: i.focused, scale: i.scale } }
                 if scripted { sh.every("script", std.time.millis(mode.beat.to_i64()), .Nothing) }
                 if s.solo.open && (s.solo.state is .Unpaired) { sh.every("pair", std.time.seconds(1), .SoloWaited) }
@@ -378,7 +378,7 @@ priv fn window_loop(
             match w {
                 .Fullscreen => MacWindow.fullscreen()
                 .Copy(x) => MacWindow.copy_text(x)
-                .Folder => MacWindow.folder()
+                .Folder => MacWindow.folder(if s.russian { 1 } else { 0 })
                 .DragWindow => MacWindow.drag(0)
                 .ZoomWindow => MacWindow.drag(1)
                 .Reveal(x) => MacWindow.reveal(if x.is_empty() { d.visuals } else { x })

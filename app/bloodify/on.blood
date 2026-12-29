@@ -38,6 +38,11 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
     match move m {
         .Nothing | .Tick => {}
+        .SwitchLanguage => {
+            s.russian = !s.russian
+            s.tip = Tip {}
+        }
+        .OpenReleases => s.wishes.push(.Browse("https://github.com/yavasilek/bloodify/releases"))
         .Go(p) => if p is .Search { s.ask(mut cmds) } else { s.go(p) }
         .Back => {
             let p = (try s.back.pop()).ok() ?? return
@@ -415,7 +420,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.halt = .None
         }
         .CameBack => if s.solo.open && s.solo_step() == .Key && s.solo.text.is_empty() { s.wishes.push(.PasteKey) }
-        .HaltWhy => s.wishes.push(.Browse("https://github.com/awesamarth/bloodify#some-accounts-cannot-play"))
+        .HaltWhy => s.wishes.push(.Browse("https://github.com/yavasilek/bloodify/blob/windows/README.md#spotify"))
         .HaltDetails => {
             s.wishes.push(.Details)
             if s.halt is .Some(h) { s.halt = .Some(Halt { copied: true, ..h.clone() }) }

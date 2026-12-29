@@ -30,7 +30,11 @@ if ($LASTEXITCODE) { exit 1 }
 # A program with a window and no console: that is one number in its head (2 instead of 3).
 $exe = (Resolve-Path "$new\Bloodify.exe").Path
 $b = [IO.File]::ReadAllBytes($exe)
-$b[[BitConverter]::ToInt32($b, 0x3C) + 0x5C] = 2
+$pe = [BitConverter]::ToInt32($b, 0x3C)
+if ($pe -lt 64 -or $pe + 94 -gt $b.Length -or [BitConverter]::ToUInt32($b, $pe) -ne 0x4550 -or
+    [BitConverter]::ToUInt16($b, $pe + 4) -ne 0x8664 -or [BitConverter]::ToUInt16($b, $pe + 24) -ne 0x20b -or
+    [BitConverter]::ToUInt16($b, $pe + 0x5C) -notin 2,3) { throw 'Expected a Windows x64 PE32+ executable.' }
+$b[$pe + 0x5C] = 2
 [IO.File]::WriteAllBytes($exe, $b)
 
 # Its icon, inside the program: the taskbar and Explorer look for it there while it doesn't run. An icon file is a list of
@@ -52,7 +56,8 @@ $good = $good -and [Win.Res]::UpdateResource($h, 14, 1, 0, $list, $list.Length)
 if (-not ([Win.Res]::EndUpdateResource($h, -not $good) -and $good)) { throw 'The icon does not get into the program.' }
 
 Copy-Item app\bloodify\fonts\*.ttf, app\bloodify\fonts\*.txt "$new\fonts"
-Copy-Item app\bloodify\win\icon.ico $new
+& "$PSScriptRoot\win\Test-Update.ps1"
+Copy-Item app\bloodify\win\icon.ico, app\bloodify\win\Check-Update.ps1, app\bloodify\win\Check-Update.cmd, LICENSE $new
 $utf8 = New-Object Text.UTF8Encoding $false
 $all = [IO.File]::ReadAllText("$PWD\NOTICE")
 foreach ($f in @('LICENSE', 'librespot\NOTICE', 'vorbis\NOTICE', 'app\bloodify\NOTICE') + (Get-ChildItem app\bloodify\fonts\*-OFL.txt, licenses\* | Resolve-Path -Relative)) {

@@ -206,7 +206,7 @@ static bool kept_at(uint64_t name, wchar_t out[400]) {
     wchar_t home[MAX_PATH];
     DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", home, MAX_PATH);
     if (!n || n >= MAX_PATH) return false;
-    static const wchar_t *const folders[] = {L"\\Bloodify", L"\\Bloodify\\cache", L"\\Bloodify\\cache\\shaders"};
+    static const wchar_t *const folders[] = {L"\\Bloodify-Win", L"\\Bloodify-Win\\cache", L"\\Bloodify-Win\\cache\\shaders"};
     for (int i = 0; i < 3; i++) { _snwprintf_s(out, 400, _TRUNCATE, L"%ls%ls", home, folders[i]); CreateDirectoryW(out, NULL); }
     return _snwprintf_s(out, 400, _TRUNCATE, L"%ls%ls\\%016llx.dxbc", home, folders[2], (unsigned long long)name) > 0;
 }
