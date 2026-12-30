@@ -22,15 +22,15 @@ internal static class Update {
     const string Tag = @"\Av(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})\.(0|[1-9][0-9]{0,4})-win\.([1-9][0-9]{0,4})\z";
 
     [DataContract] internal class Release {
-        [DataMember(IsRequired=true)] public bool draft;
-        [DataMember(IsRequired=true)] public bool prerelease;
-        [DataMember(IsRequired=true)] public string tag_name;
-        [DataMember] public Asset[] assets;
+        [DataMember(IsRequired=true)] public bool draft { get; set; }
+        [DataMember(IsRequired=true)] public bool prerelease { get; set; }
+        [DataMember(IsRequired=true)] public string tag_name { get; set; }
+        [DataMember] public Asset[] assets { get; set; }
     }
     [DataContract] internal class Asset {
-        [DataMember] public string name;
-        [DataMember] public string digest;
-        [DataMember] public string browser_download_url;
+        [DataMember] public string name { get; set; }
+        [DataMember] public string digest { get; set; }
+        [DataMember] public string browser_download_url { get; set; }
     }
     internal class Target {
         public string Version, Url, Digest;

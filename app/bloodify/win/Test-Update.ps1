@@ -19,7 +19,7 @@ if ($env:GITHUB_ACTIONS -eq 'true') {
     $bridge = Join-Path $env:RUNNER_TEMP ("Player " + [guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory "$bridge\bin" -Force | Out-Null
     Copy-Item -LiteralPath $tests -Destination "$bridge\bin\Updater-0-test.exe"
-    & clang.exe -fuse-ld=lld "$PSScriptRoot\TestBridge.c" shlwapi.lib -o "$bridge\Bloodify.exe"
+    & clang.exe -fuse-ld=lld "$PSScriptRoot\TestBridge.c" -o "$bridge\Bloodify.exe"
     if ($LASTEXITCODE) { throw 'Could not build the IPC test' }
     & "$bridge\Bloodify.exe"
     if ($LASTEXITCODE) { throw "Player / updater pipe check failed, code $LASTEXITCODE" }

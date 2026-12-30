@@ -1,6 +1,7 @@
 // CI only. Exercise the real player pipes with a test feed in a disposable folder.
 #include <windows.h>
 #include <shlwapi.h>
+#pragma comment(lib, "shlwapi.lib")
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
