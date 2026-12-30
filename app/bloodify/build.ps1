@@ -56,8 +56,8 @@ $good = $good -and [Win.Res]::UpdateResource($h, 14, 1, 0, $list, $list.Length)
 if (-not ([Win.Res]::EndUpdateResource($h, -not $good) -and $good)) { throw 'The icon does not get into the program.' }
 
 Copy-Item app\bloodify\fonts\*.ttf, app\bloodify\fonts\*.txt "$new\fonts"
-& "$PSScriptRoot\win\Test-Update.ps1"
-Copy-Item app\bloodify\win\icon.ico, app\bloodify\win\Check-Update.ps1, app\bloodify\win\Check-Update.cmd, LICENSE $new
+& "$PSScriptRoot\win\Test-Update.ps1" -Package $new
+Copy-Item app\bloodify\win\icon.ico, LICENSE $new
 $utf8 = New-Object Text.UTF8Encoding $false
 $all = [IO.File]::ReadAllText("$PWD\NOTICE")
 foreach ($f in @('LICENSE', 'librespot\NOTICE', 'vorbis\NOTICE', 'app\bloodify\NOTICE') + (Get-ChildItem app\bloodify\fonts\*-OFL.txt, licenses\* | Resolve-Path -Relative)) {

@@ -1,0 +1,50 @@
+namespace bloodify
+
+test "checking, downloading and applying are three separate user actions" {
+    let s = State { who: .Out, russian: true }
+    let c = ui.Cmds.new<Msg>()
+    on(mut s, .CheckUpdate, mut c)
+    on(mut s, .CheckUpdate, mut c)
+    on(mut s, .InstallUpdate, mut c)
+    assert s.update.phase is .Checking && s.wishes == [.Updater(1)]
+    on(mut s, .UpdateEvent("available:0.2.4-win.3"), mut c)
+    let (title, detail) = s.update_words()
+    assert title == "Доступна версия 0.2.4-win.3" && detail.contains("Скачать")
+    on(mut s, .InstallUpdate, mut c)
+    assert s.update.phase is .Offer && s.wishes == [.Updater(1)]
+    on(mut s, .DownloadUpdate, mut c)
+    on(mut s, .DownloadUpdate, mut c)
+    assert s.update.phase is .Loading && s.wishes == [.Updater(1), .Updater(2)]
+    on(mut s, .UpdateEvent("ready"), mut c)
+    assert s.update.phase is .Ready && s.wishes.len() == 2
+    on(mut s, .InstallUpdate, mut c)
+    on(mut s, .InstallUpdate, mut c)
+    on(mut s, .Close, mut c)
+    assert s.update.phase is .Restarting && s.wishes == [.Updater(1), .Updater(2), .Updater(3)]
+    on(mut s, .UpdateEvent("restart"), mut c)
+    assert c.pop() is .Some(.Quit)
+}
+
+test "later never installs, even if a late result arrives" {
+    for p in [Upgrade.Checking, .Offer, .Loading, .Ready] {
+        let s = State { update: UpdatePanel { phase: p } }
+        let c = ui.Cmds.new<Msg>()
+        on(mut s, .Close, mut c)
+        on(mut s, .UpdateEvent("restart"), mut c)
+        assert s.update.phase is .Idle && s.wishes == [.Updater(0)] && c.pop() is .None
+    }
+}
+
+test "a wrong sequence, bad archive, no permission and network errors never quit" {
+    for text in ["ready", "available:", "restart", "network", "unsafe", "access", "failed"] {
+        let s = State { update: UpdatePanel { phase: .Checking } }
+        let c = ui.Cmds.new<Msg>()
+        on(mut s, .UpdateEvent(text.clone()), mut c)
+        assert s.update.phase is .Failed && s.wishes == [.Updater(0)] && c.pop() is .None
+        let (title, detail) = s.update_words()
+        assert !title.is_empty() && !detail.is_empty()
+        on(mut s, .CheckUpdate, mut c)
+        on(mut s, .UpdateEvent("current"), mut c)
+        assert s.update.phase is .Current && !s.update.listening()
+    }
+}

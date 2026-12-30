@@ -1,0 +1,38 @@
+namespace bloodify
+
+fn State.check_label(s: State) -> str { if s.russian { "Проверить обновления" } else { "Check for updates" } }
+
+fn draw_update(mut v: ui.View<Msg>, s: State) {
+    let ru = s.russian
+    let phase = s.update.phase
+    let (title, detail) = s.update_words()
+    let w = std.f32.min(520.0, s.w - 36.0)
+    let h: f32 = 222.0
+    draw_behind(mut v, 0.72)
+    float(mut v, "update", (s.w - w) * 0.5, (s.h - h) * 0.5, w, h) { v =>
+        v.col("body", ui.Box { h: .Fill, pad: ui.Insets.all(24.0), gap: 8.0 }) { v =>
+            v.row("caption", ui.Box { h: px(22.0), gap: 10.0, align: .Center }) { v =>
+                draw_drop(mut v, "drop", 20.0)
+                line(mut v, "name", "Bloodify 0.2.4-win.2", .Fill, type_of(14.0, HALF, DIM))
+                if phase is .Checking | .Loading | .Restarting { spinner(mut v, "busy", 18.0, ink(BRIGHT)) }
+            }
+            line(mut v, "title", title, .Fill, type_of(21.0, BOLD, TEXT))
+            v.describe_heading()
+            v.text_box("description", detail, .Fill, px(58.0), v.style(type_of(15.0, REGULAR, DIM)))
+            v.space()
+            v.row("actions", ui.Box { h: px(36.0), gap: 10.0, align: .Center }) { v =>
+                if phase is .Offer | .Failed | .Current {
+                    words_button(mut v, "notes", if ru { "Все версии" } else { "Releases" }, type_of(14.0, MEDIUM, DIM), .OpenReleases)
+                }
+                v.space()
+                if !(phase is .Restarting) {
+                    let cancel = if phase is .Offer | .Ready { if ru { "Позже" } else { "Later" } } else if phase is .Checking | .Loading { s.tr("Cancel") } else { s.tr("Close") }
+                    pill(mut v, "back", cancel, "", phase is .Current, .Close)
+                }
+                if phase is .Offer { pill(mut v, "get", if ru { "Скачать" } else { "Download" }, "", true, .DownloadUpdate) }
+                if phase is .Ready { pill(mut v, "apply", if ru { "Установить и перезапустить" } else { "Install and restart" }, "", true, .InstallUpdate) }
+                if phase is .Failed { pill(mut v, "retry", if ru { "Повторить" } else { "Retry" }, "", true, .CheckUpdate) }
+            }
+        }
+    }
+}

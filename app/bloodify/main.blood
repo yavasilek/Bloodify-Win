@@ -241,6 +241,7 @@ priv fn window_loop(
             { s, mut sh =>
                 sh.window_with(ui.app.MAIN, if std.os.target() is .Windows { "Bloodify Win" } else { "Bloodify" }, ui.app.WindowSpec { kind: .Standard { initial_size: ui.app.Size.new(mode.w, mode.h), min: .Some(ui.app.Size.new(960.0, 620.0)), visible: !mode.window } })
                 sh.on_change { i => .Resized { w: i.w, h: i.h, focused: i.focused, scale: i.scale } }
+                if s.update.listening() { sh.every("updater", std.time.millis(160), .Nothing) }
                 if scripted { sh.every("script", std.time.millis(mode.beat.to_i64()), .Nothing) }
                 if s.solo.open && (s.solo.state is .Unpaired) { sh.every("pair", std.time.seconds(1), .SoloWaited) }
                 if fading { sh.every("fade", std.time.millis(8), .Nothing) }
@@ -278,6 +279,11 @@ priv fn window_loop(
         // What came from outside, in the order in which it matters.
         let changed = false
         let q: Vec<Msg> = []
+        if !mode.quiet && s.update.listening() && (std.os.target() is .Windows) {
+            let status: [u8; 128] = [0; 128]
+            let count = MacWindow.update_read(mut status)
+            if count > 0 { q.push(.UpdateEvent(std.text.from_utf8_lossy(status[0..count]))) }
+        }
         let menu: Vec<Msg> = []
         let value: f64 = 0.0
         loop {
@@ -391,6 +397,7 @@ priv fn window_loop(
                 .Reveal(x) => MacWindow.reveal(if x.is_empty() { d.visuals } else { x })
                 .Say(_) => {}
                 .Browse(url) => MacAny.browse(url)
+                .Updater(action) => MacWindow.update_send(action, if s.russian { 1 } else { 0 })
                 .WatchKey => MacWindow.key_watch()
                 .PasteKey => {
                     let b: [u8; 512] = [0; 512]

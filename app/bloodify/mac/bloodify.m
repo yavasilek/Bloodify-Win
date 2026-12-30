@@ -762,6 +762,8 @@ void bl_browse(const uint8_t *s, uint64_t n) {
     NSURL *u = [NSURL URLWithString:str(s, n)];
     if (u && [u.scheme isEqual:@"https"]) dispatch_async(dispatch_get_main_queue(), ^{ [NSWorkspace.sharedWorkspace openURL:u]; });
 }
+void bl_update_send(int32_t action, int32_t russian) { (void)action; (void)russian; }
+uint64_t bl_update_read(uint8_t *out, size_t room) { (void)out; (void)room; return 0; }
 void bl_taskbar_language(int32_t russian) { (void)russian; }
 
 void bl_folder(int32_t russian) {

@@ -134,8 +134,8 @@ fn draw_settings(mut v: ui.View<Msg>, look: Look, s: State) {
             }
             v.rect("langLine", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(white(0.07)) }) })
             v.row("release", ui.Box { h: px(68.0), gap: 14.0, align: .Center }) { v =>
-                setting(mut v, "s", "Bloodify 0.2.4-win.1", if s.russian { "Предварительный выпуск для Windows x64" } else { "Windows x64 preview" })
-                pill(mut v, "releases", if s.russian { "Все версии" } else { "Releases" }, "", false, .OpenReleases)
+                setting(mut v, "s", "Bloodify 0.2.4-win.2", if s.russian { "Обновления Windows x64" } else { "Windows x64 updates" })
+                pill(mut v, "updates", s.check_label(), "", false, .CheckUpdate)
             }
             v.rect("releaseLine", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(white(0.07)) }) })
         }

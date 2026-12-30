@@ -2,7 +2,15 @@
 
 [Русский](README.md) · **English** · [Windows releases](https://github.com/yavasilek/Bloodify-Win/releases)
 
-This fork of [awesamarth/bloodify](https://github.com/awesamarth/bloodify/tree/windows) targets Windows 11 x64 with AVX2. Download the [Windows x64 preview](https://github.com/yavasilek/Bloodify-Win/releases/download/v0.2.4-win.1/Bloodify-0.2.4-win.1-x64.zip). Extract the ZIP into a new folder and run `Bloodify.exe`. Keep the fonts and icon alongside the program. Choose **English** at sign-in or use the language button under Settings. The Windows profile lives in `%LOCALAPPDATA%\Bloodify-Win`. Run `Check-Update.cmd` for an optional manual check for newer Windows previews. If upgrading from 0.2.3-win.1, download this version manually once because the repository was renamed. The updater verifies GitHub's SHA-256 digest and leaves installation to you.
+This fork of [awesamarth/bloodify](https://github.com/awesamarth/bloodify/tree/windows) targets Windows 11 x64 with AVX2. Download the [Windows x64 preview](https://github.com/yavasilek/Bloodify-Win/releases/download/v0.2.4-win.2/Bloodify-0.2.4-win.2-x64.zip). Extract the ZIP into a new folder and run `Bloodify.exe`. Use a writable location. Keep `bin`, `fonts` and the icon alongside the program. Choose **English** at sign-in or use the language button under Settings. The Windows profile lives in `%LOCALAPPDATA%\Bloodify-Win`.
+
+**Upgrading from 0.2.3-win.1 or 0.2.4-win.1?** Close the player and extract the complete ZIP above into a new folder once. Launch the new `Bloodify.exe` to use the existing profile.
+
+## In-app updates
+
+From 0.2.4-win.2, choose **Check for updates** at sign-in or in Settings, or press **Ctrl + U**. Checks run only on request. Select **Download** to fetch the newer Windows x64 preview from this fork. The player checks the release URL, GitHub’s SHA-256 digest, package contents and executable formats. Builds are unsigned.
+
+Choose **Install and restart** to save settings, close the player, replace the files and reopen it. Choose **Later** or press Esc to cancel before installation. The private .NET Framework helper runs automatically. It keeps a backup in `previous-*` next to the player and attempts to restore the previous files on replacement or immediate startup failure. To roll back manually, close the player and run `Bloodify.exe` in that backup.
 
 The original English documentation below describes the upstream macOS build. Its download links and measurements refer to the original project. See [Windows build instructions](#on-windows) for this branch.
 

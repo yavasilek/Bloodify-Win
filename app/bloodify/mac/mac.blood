@@ -46,6 +46,8 @@ pub extern service MacWindow {
     /// Copies what helps to find out why nothing plays.
     fn details(why: [u8]) = "bl_details"
     fn reveal(s: [u8]) = "bl_reveal"
+    fn update_send(action: i32, russian: i32) = "bl_update_send"
+    fn update_read(mut out: [u8]) -> u64 = "bl_update_read"
     fn folder(russian: i32) = "bl_folder"
     fn taskbar_language(russian: i32) = "bl_taskbar_language"
     fn busy(on: i32) = "bl_busy"

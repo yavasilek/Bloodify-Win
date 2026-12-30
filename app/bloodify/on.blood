@@ -19,6 +19,7 @@ pub fn State.shelve(mut s: State) {
 }
 
 priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
+    if m is .Close && !(s.update.phase is .Idle) { s.close_update(); return }
     // Behind the page that asks for a sign-in nothing opens, by key or menu.
     if (s.who is .Out | .Waiting) && (m is .Go(_) | .NewList | .Palette | .Stage(_) | .Show(_) | .Equalizer | .FilterOpen | .AddFolder | .Toggle | .Next | .Previous) { return }
     if !(m is .Tick | .Nothing | .Moved | .Quiet | .Scroll(_) | .SideScroll(_) | .RightScroll(_) | .WordsScroll { .. } | .WordsFollow(_) | .RollEnd(_) | .Hush(_) | .DragTo { .. } | .RowOver(_) | .DragRoll | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .EdgeOver(_)) {
@@ -42,6 +43,21 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.russian = !s.russian
             s.tip = Tip {}
         }
+        .CheckUpdate => if s.update.phase is .Idle | .Failed | .Current {
+            s.close_all()
+            s.tip = Tip {}
+            s.update = UpdatePanel { phase: .Checking }
+            s.wishes.push(.Updater(1))
+        }
+        .DownloadUpdate => if s.update.phase is .Offer {
+            s.update.phase = .Loading
+            s.wishes.push(.Updater(2))
+        }
+        .InstallUpdate => if s.update.phase is .Ready {
+            s.update.phase = .Restarting
+            s.wishes.push(.Updater(3))
+        }
+        .UpdateEvent(t) => s.update_event(t, mut cmds)
         .OpenReleases => s.wishes.push(.Browse("https://github.com/yavasilek/Bloodify-Win/releases"))
         .Go(p) => if p is .Search { s.ask(mut cmds) } else { s.go(p) }
         .Back => {

@@ -32,6 +32,10 @@ pub enum Spot {
 pub enum Msg {
     SwitchLanguage
     OpenReleases
+    CheckUpdate
+    DownloadUpdate
+    InstallUpdate
+    UpdateEvent(str)
     Nothing
     /// Once a second while a song is loading.
     Waited
@@ -399,6 +403,7 @@ pub const FROM_COVER: str = "~cover"
 
 pub struct State {
     pub russian: bool = false
+    pub update: UpdatePanel = UpdatePanel {}
     pub lib: Library = Library {}
     pub queue: Queue = Queue {}
     pub who: Who = .Asking
@@ -660,4 +665,4 @@ pub enum Order {
 @derive(Eq)
 pub enum Wish { Fullscreen, Copy(str), Folder, DragWindow, ZoomWindow, Reveal(str), Say(str), Browse(str), Details,
     /// The clipboard is looked at once, for a key.
-    PasteKey, WatchKey }
+    PasteKey, WatchKey, Updater(i32) }

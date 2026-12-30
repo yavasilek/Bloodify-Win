@@ -1,0 +1,61 @@
+/// Windows updates are initiated here. Only a verified download followed by
+/// a second, explicit install action can ask the player to close.
+namespace bloodify
+
+@derive(Copy, Eq)
+pub enum Upgrade { Idle, Checking, Current, Offer, Loading, Ready, Restarting, Failed }
+
+pub struct UpdatePanel {
+    pub phase: Upgrade = .Idle
+    pub version: str = ""
+    pub why: str = ""
+}
+
+fn UpdatePanel.listening(u: UpdatePanel) -> bool {
+    u.phase is .Checking | .Offer | .Loading | .Ready | .Restarting
+}
+
+fn State.close_update(mut s: State) {
+    if s.update.phase is .Restarting | .Idle { return }
+    s.wishes.push(.Updater(0))
+    s.update = UpdatePanel {}
+}
+
+fn State.update_event(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
+    if !s.update.listening() { return }
+    let p = text.split(":")
+    if s.update.phase is .Checking {
+        if text == "current" { s.update.phase = .Current; return }
+        if p.len() == 2 && p[0] == "available" && !p[1].is_empty() && p[1].len() < 36 {
+            s.update = UpdatePanel { phase: .Offer, version: p[1].clone() }
+            return
+        }
+    }
+    if s.update.phase is .Loading && text == "ready" { s.update.phase = .Ready; return }
+    if s.update.phase is .Restarting && text == "restart" { cmds.quit(); return }
+    // Invalid or out-of-order responses always fail closed.
+    s.update = UpdatePanel { phase: .Failed, why: text.clone() }
+    s.wishes.push(.Updater(0))
+}
+
+fn State.update_words(s: State) -> (str, str) {
+    let ru = s.russian
+    let ver = s.update.version
+    match s.update.phase {
+        .Checking => if ru { ("Проверяем обновления…", "Ищем новый выпуск Bloodify-Win на GitHub.") } else { ("Checking for updates…", "Looking for a new Bloodify-Win release on GitHub.") }
+        .Current => if ru { ("Установлена последняя версия", "Новых предварительных выпусков для Windows x64 нет.") } else { ("You’re up to date", "There are no newer Windows x64 previews.") }
+        .Offer => if ru { ("Доступна версия $ver", "Скачать обновление и проверить его? Установку можно отложить.") } else { ("Version $ver is available", "Download and verify the update? You can install it later.") }
+        .Loading => if ru { ("Загружаем $ver…", "Скачиваем файлы и сверяем SHA-256. Воспроизведение продолжится.") } else { ("Downloading $ver…", "Downloading and verifying SHA-256. Playback will continue.") }
+        .Ready => if ru { ("Версия $ver готова", "Проверка пройдена. Музыка остановится, плеер сохранит настройки и перезапустится.") } else { ("Version $ver is ready", "Verification passed. Playback will stop and Bloodify will save your settings and restart.") }
+        .Restarting => if ru { ("Перезапускаем Bloodify…", "Дождитесь открытия нового окна.") } else { ("Restarting Bloodify…", "Wait for the new window to open.") }
+        _ => {
+            let message: str = match s.update.why {
+                "network" => if ru { "Не удалось связаться с GitHub. Проверьте интернет и повторите попытку." } else { "Could not reach GitHub. Check your connection and retry." }
+                "unsafe" => if ru { "Выпуск или архив не прошёл проверку. Файлы приложения не изменены." } else { "Release or archive verification failed. No files were replaced." }
+                "access" => if ru { "Нет доступа к папке или не хватает места. Распакуйте плеер в доступную для записи папку." } else { "Check free space and make sure the player folder is writable." }
+                _ => if ru { "Не удалось запустить обновление. Распакуйте весь ZIP, включая папку bin." } else { "Could not start the updater. Extract the complete ZIP including the bin folder." }
+            }
+            (if ru { "Обновление недоступно" } else { "Update unavailable" }, message)
+        }
+    }
+}

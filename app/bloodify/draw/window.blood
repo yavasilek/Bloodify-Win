@@ -39,6 +39,11 @@ pub fn draw(mut v: ui.View<Msg>, look: Look, s: State) {
             draw_edge(mut v, s, 1, s.side_w())
             if s.right_w() > 0.0 && !s.right_alone() { draw_edge(mut v, s, 2, s.w - s.right_w()) }
         }
+        if !(s.update.phase is .Idle) {
+            draw_update(mut v, s)
+            v.key(ch('q'), ui.Mods { cmd: true }, .Quit)
+            return
+        }
         if s.side_menu && !s.stage { draw_side_menu(mut v, s) }
         if s.eq_open && s.stage { draw_eq(mut v, s) }
         if s.menu is .Some(m) { draw_menu(mut v, s, m) }
@@ -101,7 +106,10 @@ fn draw_welcome(mut v: ui.View<Msg>, look: Look, s: State) {
         if !waiting { words_button(mut v, "guest", on_pc(s.tr("Only play the songs on this Mac")), type_of(14.5, REGULAR, DIM), .Guest) }
         if std.os.target() is .Windows {
             gap(mut v, "langGap", 20.0)
-            words_button(mut v, "language", s.other_language(), type_of(14.5, MEDIUM, TEXT), .SwitchLanguage)
+            v.row("preferences", ui.Box { h: px(32.0), align: .Center, justify: .Center, gap: 22.0 }) { v =>
+                words_button(mut v, "language", s.other_language(), type_of(14.5, MEDIUM, TEXT), .SwitchLanguage)
+                words_button(mut v, "updates", s.check_label(), type_of(14.5, MEDIUM, TEXT), .CheckUpdate)
+            }
         }
     }
 }
@@ -114,6 +122,9 @@ fn keys(mut v: ui.View<Msg>, s: State) {
     let cmd = ui.Mods { cmd: true }
     let both = ui.Mods { cmd: true, shift: true }
     v.key(.Escape, none, .Close)
+    if std.os.target() is .Windows && s.dialog is .None && !s.solo.open && s.palette is .None && s.halt is .None {
+        v.key(ch('u'), cmd, .CheckUpdate)
+    }
     v.key(ch('k'), cmd, .Palette)
     v.key(ch('z'), cmd, .Undo)
     v.key(ch('z'), both, .Redo)

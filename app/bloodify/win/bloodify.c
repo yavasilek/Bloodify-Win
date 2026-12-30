@@ -24,7 +24,7 @@
 
 // The same as in `build.sh`; `release.sh` makes sure of it.
 #define VERSION "0.2.4"
-#define WIN_SUFFIX "-win.1"
+#define WIN_SUFFIX "-win.2"
 
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 float blood_ui_ui_scale(uint64_t host);
@@ -65,6 +65,8 @@ static uint64_t give(const wchar_t *s, uint8_t *out, size_t room) {
     WideCharToMultiByte(CP_UTF8, 0, s, -1, (char *)out, k, NULL, NULL);
     return (uint64_t)k - 1;
 }
+
+#include "update.h"
 
 // ---- what the media keys and the folder panel say, for the window to fetch; they say it on threads of their own
 
