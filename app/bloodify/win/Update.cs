@@ -247,6 +247,22 @@ internal static class Update {
         return process;
     }
 
+    [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetExitCodeProcess(IntPtr process, out uint code);
+
+    // The player is the parent, not a process we started. Keep its original
+    // handle through shutdown, even if Windows reuses its PID.
+    internal static Action BindPlayer(Process player, string root) {
+        IntPtr handle = player.Handle;
+        Require(handle != IntPtr.Zero &&
+                String.Equals(player.MainModule.FileName, Path.Combine(root, App), StringComparison.OrdinalIgnoreCase));
+        return delegate {
+            uint code;
+            if (!player.WaitForExit(30000) || !GetExitCodeProcess(handle, out code) || code != 0)
+                throw new InvalidOperationException();
+        };
+    }
+
     [DllImport("user32.dll", CharSet=CharSet.Unicode)]
     static extern int MessageBox(IntPtr hwnd, string text, string title, uint type);
 
@@ -262,11 +278,10 @@ internal static class Update {
             try {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
                 using (var owner = Process.GetProcessById(pid)) {
-                    Require(owner.Handle != IntPtr.Zero &&
-                            String.Equals(owner.MainModule.FileName, Path.Combine(root, App), StringComparison.OrdinalIgnoreCase));
+                    Action awaitExit = BindPlayer(owner, root);
                     Session(root, Installed, get, input, output, delegate {
                         closing = true;
-                        if (!owner.WaitForExit(30000) || owner.ExitCode != 0) throw new InvalidOperationException();
+                        awaitExit();
                     }, delegate { Launch(root).Dispose(); });
                 }
                 return 0;

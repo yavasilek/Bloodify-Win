@@ -133,12 +133,13 @@ internal static class UpdateTests {
         File.WriteAllText(marker, "previous license");
         File.Move(Path.Combine(root, Update.Helper(Update.Installed)), Path.Combine(root, Update.Helper(Old)));
         using (var before = Process.GetProcessById(pid)) {
-            Check(String.Equals(Path.Combine(root, "Bloodify.exe"), before.MainModule.FileName, StringComparison.OrdinalIgnoreCase), "wrong player");
+            Action awaitExit = Update.BindPlayer(before, root);
             Process after = null;
             try {
                 Update.Session(root, Old, url => url == Update.Feed ? feed : zip, new StringReader("download\ninstall\n"),
                     Console.Out, delegate {
-                        Check(before.CloseMainWindow() && before.WaitForExit(15000) && before.ExitCode == 0, "cannot close player");
+                        Check(before.CloseMainWindow(), "cannot close player");
+                        awaitExit();
                     }, delegate { after = Update.Launch(root); });
                 Check(after != null, "no restart");
                 for (int i = 0; i < 100 && after.MainWindowHandle == IntPtr.Zero; i++) { Thread.Sleep(200); after.Refresh(); }
