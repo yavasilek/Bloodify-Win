@@ -25,7 +25,7 @@ static bool receive(const char *expected) {
 
 int main(void) {
     bl_update_send(1, 1);
-    if (!receive("available:0.2.4-win.10")) return 1;
+    if (!receive("available:0.3.0-win.10")) return 1;
     bl_update_send(2, 1);
     if (!receive("ready")) return 2;
     bl_update_send(0, 1);
