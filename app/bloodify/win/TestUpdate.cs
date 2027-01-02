@@ -8,7 +8,7 @@ using System.Text;
 using System.Threading;
 
 internal static class UpdateTests {
-    const string Old = "0.2.4-win.1", Next = "0.2.4-win.10";
+    const string Old = "0.2.4-win.2", Next = "0.3.0-win.10";
     static readonly string Hash = "sha256:" + new string('a', 64);
     static int passed;
 
@@ -29,13 +29,13 @@ internal static class UpdateTests {
     }
 
     static byte[] Feed(string items) { return Encoding.UTF8.GetBytes("[" + items + "]"); }
-    static Update.Target Select(string items) { return Update.Select(Feed(items), "0.2.4-win.2"); }
+    static Update.Target Select(string items) { return Update.Select(Feed(items), Update.Installed); }
 
     static void Metadata() {
         string next = Release(Next, Hash);
-        Check(Select(next + "," + Release("0.2.4-win.3", Hash)).Version == Next, "numeric sort");
-        Check(Select(next + "," + Release("0.2.5-win.1", Hash)).Version == "0.2.5-win.1", "new patch");
-        foreach (string v in new[] {Old,"0.2.4-win.2","0.2.3-win.99","0.2.5","0.2.5-win.0","0.2.5-win.01","1.2.3-win.2/../"})
+        Check(Select(next + "," + Release("0.3.0-win.3", Hash)).Version == Next, "numeric sort");
+        Check(Select(next + "," + Release("0.3.1-win.1", Hash)).Version == "0.3.1-win.1", "new patch");
+        foreach (string v in new[] {Old,Update.Installed,"0.2.3-win.99","0.3.1","0.3.1-win.0","0.3.1-win.01","1.2.3-win.2/../"})
             Check(Select(Release(v, Hash)) == null, "invalid or older " + v);
         Check(Select(next.Replace("false", "true")) == null, "draft");
         Check(Select(next.Replace("true", "false")) == null, "stable");

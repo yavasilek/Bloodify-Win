@@ -13,7 +13,7 @@ fn draw_update(mut v: ui.View<Msg>, s: State) {
         v.col("body", ui.Box { h: .Fill, pad: ui.Insets.all(24.0), gap: 8.0 }) { v =>
             v.row("caption", ui.Box { h: px(22.0), gap: 10.0, align: .Center }) { v =>
                 draw_drop(mut v, "drop", 20.0)
-                line(mut v, "name", "Bloodify 0.2.4-win.2", .Fill, type_of(14.0, HALF, DIM))
+                line(mut v, "name", "Bloodify 0.3.0-win.1", .Fill, type_of(14.0, HALF, DIM))
                 if phase is .Checking | .Loading | .Restarting { spinner(mut v, "busy", 18.0, ink(BRIGHT)) }
             }
             line(mut v, "title", title, .Fill, type_of(21.0, BOLD, TEXT))

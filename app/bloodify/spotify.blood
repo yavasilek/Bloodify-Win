@@ -98,7 +98,7 @@ pub fn library_on(move config: librespot.Config, first: str, inbox: std.sync.Cha
     loop {
         // Whether only another sign-in helps.
         let shut = false
-        let got = try { Option.Some(librespot.Session.open(d.config.clone(), song)?) } catch { e => {
+        let got = try { Option.Some(librespot.Session.open(d.config.clone(), song, .High, true)?) } catch { e => {
             if e is .SignedOut { let _ = news.try_send(.SignedOut) } else {
                 shut = e is .Refused { .. } | .NeedsPremium
                 d.offline = !shut
@@ -211,7 +211,7 @@ priv fn Desk.serve(mut d: Desk, mut s: librespot.Session, inbox: std.sync.Channe
         me.clone()
     } }
     d.people.insert(me.clone(), name.clone())
-    let _ = news.try_send(.SignedIn { name })
+    let _ = news.try_send(.SignedIn { name, user: me })
     let _ = news.try_send(.Offline(false))
     wake()
     s.listen()
@@ -459,7 +459,7 @@ fn best_cover(cs: Vec<librespot.Cover>) -> str {
 fn song_of(t: librespot.Track) -> Song {
     Song {
         uri: t.uri.text(), name: t.name.clone(), by: t.artist_line(), by_uris: [u.text() for u in t.artist_uris], album: t.album.clone(),
-        album_uri: if t.album_uri is .Some(u) { u.text() } else { "" }, cover: best_cover(t.covers), ms: t.ms, explicit: t.explicit,
+        album_uri: if t.album_uri is .Some(u) { u.text() } else { "" }, cover: best_cover(t.covers), ms: t.ms, explicit: t.explicit, disc: t.disc,
         blocked: if t.blocked is .Some(_) && t.others.is_empty() { "Not available to you" } else { "" },
     }
 }
@@ -477,6 +477,9 @@ fn strange_song(uri: str) -> Song {
     }
     Song { uri: uri.clone(), name: "Not on Spotify any more", blocked: "Not on Spotify any more" }
 }
+
+/// One that Spotify had no time to tell of.
+fn unsure_song(uri: str) -> Song { Song { uri: uri.clone(), name: "Couldn't load this song", blocked: "Spotify didn't answer" } }
 
 /// A mark for every row: Spotify's, or the song and which of its copies it is.
 fn marks_of(rows: Vec<There>) -> Vec<str> {
@@ -509,7 +512,8 @@ priv fn Desk.learn(mut d: Desk, mut s: librespot.Session, uris: Vec<str>) needs 
     }
     if new.is_empty() { return }
     let found = s.tracks(new)?
-    for i in 0..found.len() { d.songs.put(texts[i], if found[i] is .Some(t) { Song { uri: texts[i].clone(), ..song_of(t) } } else { strange_song(texts[i]) }) }
+    // Those that Spotify had no time for are not kept: the next look asks for them again.
+    for i in 0..found.len() { if (found[i] is .None) && s.is_unsure(new[i]) { d.songs.drop(texts[i]) } else { d.songs.put(texts[i], if found[i] is .Some(t) { Song { uri: texts[i].clone(), ..song_of(t) } } else { strange_song(texts[i]) }) } }
 }
 
 /// Rows `from..to` in the window's form, with the songs they name.
@@ -521,7 +525,7 @@ priv fn Desk.pack(d: Desk, rows: Vec<There>, marks: Vec<str>, from: u64, to: u64
         let u = rows[i].uri
         let n = at.get_cloned(u) ?? {
             let k = songs.len().to_u32()
-            songs.push(d.songs.get(u) ?? strange_song(u))
+            songs.push(d.songs.get(u) ?? unsure_song(u))
             at.insert(u.clone(), k)
             k
         }
@@ -631,6 +635,10 @@ priv fn Desk.answer(mut d: Desk, mut s: librespot.Session, a: Ask, news: std.syn
         .Change { ticket, edit, songs } => d.change(mut s, ticket, edit, songs, news)
         .TakeBack { ticket, of } => d.take_back(mut s, ticket, of, news)
         .Kept { clear } => tell_kept(clear, news)
+        .PageOf(uri) => {
+            try { d.learn(mut s, [uri.clone()])? } catch { e => passed_over(e) }
+            let _ = news.try_send(.PageOf(if d.songs.get(uri) is .Some(x) { x.album_uri.clone() } else { "" }))
+        }
         .TryKeys => d.trying = true
         .Where { ticket, songs } => d.where = .Some(Search { ticket, songs: songs.clone(), left: [p.uri.text() for p in d.own] })
         .SignIn | .SignOut | .Folders(_) | .Radio(_) => {}

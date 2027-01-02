@@ -66,10 +66,9 @@ priv struct Bell {
     a2: f64 = 0.0
     a3: f64 = 0.0
     m1: f64 = 0.0
-    l1: f64 = 0.0
-    l2: f64 = 0.0
-    r1: f64 = 0.0
-    r2: f64 = 0.0
+    /// What it remembers of the sound, left and right side by side.
+    s1: simd<f64, 2> = std.simd.f64x2.splat(0.0)
+    s2: simd<f64, 2> = std.simd.f64x2.splat(0.0)
 }
 
 @inline
@@ -91,10 +90,8 @@ priv fn Bell.glide(mut b: Bell) {
     b.db.step(GAIN_W)
     b.tune()
     if !b.on() {
-        b.l1 = 0.0
-        b.l2 = 0.0
-        b.r1 = 0.0
-        b.r2 = 0.0
+        b.s1 = both(0.0)
+        b.s2 = both(0.0)
     }
 }
 
@@ -262,16 +259,12 @@ priv fn Eq.frame_moving(mut eq: Eq, mut samples: [f32], i: u64) {
         eq.pre.step(GAIN_W)
         eq.pre_gain = db_to_gain(eq.pre.now)
     }
-    let l = clean(samples[i]) * eq.pre_gain
-    let r = clean(samples[i + 1]) * eq.pre_gain
+    let x = std.simd.f64x2.from_array([clean(samples[i]), clean(samples[i + 1])]) * both(eq.pre_gain)
     for b in 0..10 {
         if eq.bells[b].db.moving() { eq.bells[b].glide() }
-        if eq.bells[b].on() {
-            let out = eq.bells[b].pass(l, r)
-            l = out.0
-            r = out.1
-        }
+        if eq.bells[b].on() { x = eq.bells[b].pass(x) }
     }
+    let (l, r) = (x.lane(0), x.lane(1))
     // Leave only when the last band has: until then a boost may still need holding.
     eq.limiter.depth.target = if eq.gains_flat() { 0.0 } else { 1.0 }
     if eq.limiter.depth.moving() { eq.limiter.depth.step(DEPTH_W) }
@@ -289,18 +282,17 @@ priv fn Eq.frame_moving(mut eq: Eq, mut samples: [f32], i: u64) {
 }
 
 @inline
-priv fn Bell.pass(mut b: Bell, l: f64, r: f64) -> (f64, f64) {
-    let l3 = l - b.l2
-    let lv1 = b.a1 * b.l1 + b.a2 * l3
-    let lv2 = b.l2 + b.a2 * b.l1 + b.a3 * l3
-    b.l1 = 2.0 * lv1 - b.l1
-    b.l2 = 2.0 * lv2 - b.l2
-    let r3 = r - b.r2
-    let rv1 = b.a1 * b.r1 + b.a2 * r3
-    let rv2 = b.r2 + b.a2 * b.r1 + b.a3 * r3
-    b.r1 = 2.0 * rv1 - b.r1
-    b.r2 = 2.0 * rv2 - b.r2
-    (l + b.m1 * lv1, r + b.m1 * rv1)
+priv fn both(x: f64) -> simd<f64, 2> { std.simd.f64x2.splat(x) }
+
+/// One frame, both sides at once.
+@inline
+priv fn Bell.pass(mut b: Bell, x: simd<f64, 2>) -> simd<f64, 2> {
+    let v3 = x - b.s2
+    let v1 = both(b.a1) * b.s1 + both(b.a2) * v3
+    let v2 = b.s2 + both(b.a2) * b.s1 + both(b.a3) * v3
+    b.s1 = both(2.0) * v1 - b.s1
+    b.s2 = both(2.0) * v2 - b.s2
+    x + both(b.m1) * v1
 }
 
 /// The same as `frame_moving` with nothing gliding.
@@ -309,15 +301,9 @@ priv fn Eq.run_still(mut eq: Eq, mut samples: [f32]) {
     for b in 0..10 { on[b] = eq.bells[b].on() }
     let i: u64 = 0
     while i + 1 < samples.len() {
-        let l = clean(samples[i]) * eq.pre_gain
-        let r = clean(samples[i + 1]) * eq.pre_gain
-        for b in 0..10 {
-            if on[b] {
-                let out = eq.bells[b].pass(l, r)
-                l = out.0
-                r = out.1
-            }
-        }
+        let x = std.simd.f64x2.from_array([clean(samples[i]), clean(samples[i + 1])]) * both(eq.pre_gain)
+        for b in 0..10 { if on[b] { x = eq.bells[b].pass(x) } }
+        let (l, r) = (x.lane(0), x.lane(1))
         let gain = eq.limiter.ride(std.f64.max(l.abs(), r.abs()))
         samples[i] = clamp_unit(soft(l * gain)).to_f32()
         samples[i + 1] = clamp_unit(soft(r * gain)).to_f32()

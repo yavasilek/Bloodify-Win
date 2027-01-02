@@ -22,7 +22,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
     if m is .Close && !(s.update.phase is .Idle) { s.close_update(); return }
     // Behind the page that asks for a sign-in nothing opens, by key or menu.
     if (s.who is .Out | .Waiting) && (m is .Go(_) | .NewList | .Palette | .Stage(_) | .Show(_) | .Equalizer | .FilterOpen | .AddFolder | .Toggle | .Next | .Previous) { return }
-    if !(m is .Tick | .Nothing | .Moved | .Quiet | .Scroll(_) | .SideScroll(_) | .RightScroll(_) | .WordsScroll { .. } | .WordsFollow(_) | .RollEnd(_) | .Hush(_) | .DragTo { .. } | .RowOver(_) | .DragRoll | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .EdgeOver(_)) {
+    if !(m is .Tick | .Nothing | .Moved | .Quiet | .Scroll(_) | .Roll { .. } | .SideScroll(_) | .RightScroll(_) | .WordsScroll { .. } | .WordsFollow(_) | .RollEnd(_) | .Hush(_) | .DragTo { .. } | .RowOver(_) | .DragRoll | .TipOver { .. } | .TipOut(_) | .TipNow(_) | .TipCold(_) | .EdgeOver(_)) {
         s.stirs += 1
         // Whatever is done, the name of the button has been read; one that was still to show doesn't.
         if !s.tip.label.is_empty() {
@@ -74,6 +74,15 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.roll_on(mut cmds)
             s.scroll_to(s.off() + dy)
         }
+        .Roll { by, x, y } => {
+            s.roll_on(mut cmds)
+            s.rolled_x = x
+            s.rolled_y = y
+            let was = s.off()
+            s.scroll_to(was + by)
+            // At the end of the page nothing moves: the row under the pointer is lit once the wheel rests.
+            if s.off() == was && s.drag is .None { s.lit = s.row_under(x, y) }
+        }
         .RollEnd(k) => if k == s.rolled { s.rolling = false } else { cmds.after(std.time.millis(140), .RollEnd(s.rolled)) }
         .SideScroll(dy) => {
             s.roll_on(mut cmds)
@@ -103,6 +112,21 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .LetGo { x, y } => s.let_go(x, y, mut cmds)
         .DragOff => s.drag = .None
         .RightClick { on, x, y } => s.right_click(on, x, y)
+        .Even => {
+            s.even = !s.even
+            s.solo_asks.push(.Even(s.even))
+        }
+        .MenuOpen => {
+            let at: Spot = if s.cursor is .Some(i) && s.row(i) is .Some(r) && s.sel.contains(r.mark) { .Row(i) } else { .Now }
+            if at is .Row(i) { s.right_click(at, s.side_w() + 60.0, s.page().top_of_row(i) - s.off() + 40.0) } else { s.right_click(at, 60.0, s.h - BAR_H) }
+        }
+        .MenuKey(a, c) => {
+            s.held = c
+            s.act(a, mut cmds)
+            s.still_held(mut cmds)
+        }
+        .StillHeld => s.still_held(mut cmds)
+        .KeyFree(n) => if n == s.held_n { s.held = 0 }
         .Open(on) => s.open(on, mut cmds)
         .PlayList { uri, mixed } => s.play_list(uri, .None, mixed, mut cmds)
         .Toggle => s.toggle(mut cmds)
@@ -236,8 +260,13 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
         .LikeNow => if s.play.song is .Some(n) { s.like([n], mut cmds) }
         .Show(r) => {
             // The queue and the lyrics stand in the song's panel's place, and give it back.
-            if r is .Now { s.panel = !(s.right is .Now) }
-            s.right = if s.right != r { r } else if s.panel && !(r is .Now) { .Now } else { .None }
+            let shown = s.right_shows()
+            let alone = s.right_alone()
+            if r is .Now && !alone && shown == s.right { s.panel = !(s.right is .Now) }
+            s.right = if shown != r { r } else if s.panel && !(r is .Now && !alone) { .Now } else { .None }
+            s.now_alone = r is .Now && shown != r
+            // Beside the page it stays there when the window gets narrow.
+            if !s.right_alone() { s.now_alone = false }
             s.right_scroll = 0.0
             s.words_off = .None
             s.want_words()
@@ -330,6 +359,8 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.palette = .None
             cmds.send(what)
         }
+        // Somebody's link, put where one puts everything.
+        .Query(t) if uri_in(t) is .Some(_) => s.open_link(t, mut cmds)
         .Query(t) => {
             // The results take the page's place as soon as something is written, and give it back.
             if t.is_empty() {
@@ -383,6 +414,7 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             else if s.side_find { s.happen(.SideFind(false), mut cmds) }
             else if s.eq_open { s.eq_open = false }
             else if s.stage { if s.stage_settings { s.stage_settings = false } else { s.stage = false } }
+            else if s.right_alone() { s.leave_right() }
             else if s.asking || (s.place is .Search) { s.leave_search() }
             else if s.filtering {
                 s.filtering = false
@@ -423,6 +455,8 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
             s.find_more()
         }
         .OwnVisuals => s.wishes.push(.Reveal(""))
+        .OpenLink(t) => s.open_link(t, mut cmds)
+        .TakeLinks => s.wishes.push(.Links)
         .ClearSongs => s.asks.push(.Kept { clear: true })
         .Waited => s.waited()
         .SoloOpen | .SoloClose | .SoloGo | .SoloText(_) | .SoloDeaf | .SoloUse(_) | .SoloRekey | .SoloRemove | .SoloWaited => {}
@@ -489,9 +523,15 @@ priv fn State.happen(mut s: State, move m: Msg, mut cmds: ui.Cmds<Msg>) {
 
 // Places
 
+/// Gives the page its place back; the song's panel is there again when the window is wide enough.
+priv fn State.leave_right(mut s: State) {
+    s.right = if s.panel { .Now } else { .None }
+    s.now_alone = false
+}
+
 pub fn State.go(mut s: State, move p: Place) {
     // In a narrow window they stand where the page is wanted.
-    if s.right_alone() { s.right = .None }
+    if s.right_alone() { s.leave_right() }
     s.dialog = .None
     if p == s.place && !s.stage { return }
     s.stage = false
@@ -625,7 +665,7 @@ priv fn State.pick_out(mut s: State) {
 priv fn State.ask(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.close_all()
     s.stage = false
-    if s.right_alone() { s.right = .None }
+    if s.right_alone() { s.leave_right() }
     s.asking = !(s.place is .Search)
     s.asked = .None
     cmds.focus(ui.key("window").child("all").child("up").child("main").child("top").child("ask").child("field").child("q"))
@@ -732,10 +772,25 @@ priv fn State.back(mut s: State, mut cmds: ui.Cmds<Msg>) {
     s.seek(0)
 }
 
+/// The songs after the next one. Soloist looks after its own.
+priv fn State.look_further(mut s: State) {
+    s.further = []
+    if s.solo.on || (s.queue.repeat is .One) { return }
+    let passed = false
+    for part in [s.queue.mine.view_of(), s.queue.rest.view_of()] { for e in part {
+        if s.further.len() == AHEAD { return }
+        let song = s.lib.songs.get(e.song)
+        if !song.blocked.is_empty() { continue }
+        if passed && song.uri.starts_with("spotify:track:") { s.further.push(song.uri.clone()) }
+        passed = true
+    } }
+}
+
 /// Loads what comes next, so that it can follow at once and without a gap.
 pub fn State.prepare(mut s: State) {
     if s.play.song is .None { return }
     s.queue.look_ahead()
+    s.look_further()
     // What can't be played is passed over here already.
     while s.queue.peek(false) is .Some(e) {
         if (s.queue.repeat is .One) || s.lib.songs.get(e.song).blocked.is_empty() { break }
@@ -795,23 +850,14 @@ priv fn State.seek(mut s: State, ms: u64) {
     if s.playing != 0 { s.orders.push(.Seek(ms)) }
 }
 
-/// Every part of the way is as many dB as another, 55 in all, as ears hear it; the last tenth runs down to nothing.
+/// As in Spotify's own app, measured there to a third of a dB: half of the way is 18 dB down.
 pub fn loudness(at: f32) -> f32 {
     let x = std.f32.clamp(at, 0.0, 1.0)
-    let end = std.f32.min(x / 0.1, 1.0)
-    std.f32.pow(10.0, (x - 1.0) * 55.0 / 20.0) * end * end * (3.0 - 2.0 * end)
+    x * x * x
 }
 
 /// The slider's place that sounds like `gain`.
-pub fn place_of_loudness(gain: f32) -> f32 {
-    let lo: f32 = 0.0
-    let hi: f32 = 1.0
-    for _ in 0u64..24 {
-        let m = (lo + hi) * 0.5
-        if loudness(m) < gain { lo = m } else { hi = m }
-    }
-    hi
-}
+pub fn place_of_loudness(gain: f32) -> f32 { std.f32.pow(std.f32.clamp(gain, 0.0, 1.0), 1.0 / 3.0) }
 
 /// What the player tells of its place counts only once it has obeyed the newest order: until then the place that was asked
 /// for stays, or a click on the line would jump there, back and there again.
@@ -850,6 +896,16 @@ priv fn State.play_list(mut s: State, uri: str, at: Option<u64>, mixed: bool, mu
         return
     }
     s.when_here = .None
+    // What plays goes on when nothing in here can.
+    if from is .Some(k) && k < songs.len() && !s.lib.songs.get(songs[k]).blocked.is_empty() {
+        let x = s.lib.songs.get(songs[k])
+        s.say("${x.name}: ${x.blocked}", .Grave, mut cmds)
+        return
+    }
+    if !songs.any({ n => s.lib.songs.get(n).blocked.is_empty() }) {
+        s.say("Nothing in $name can be played here", .Grave, mut cmds)
+        return
+    }
     s.lib.played(uri, s.today_ms)
     // Another song of what plays leaves it as it is; another list brings its own setting.
     if mixed { s.queue.shuffle = true } else if s.queue.from != uri { s.queue.shuffle = s.shuffled.contains(uri) }
@@ -1075,6 +1131,12 @@ priv fn State.step(mut s: State, down: bool, more: bool) {
 
 // Menus
 
+/// A held key comes again and again; the first time takes longest.
+priv fn State.still_held(mut s: State, mut cmds: ui.Cmds<Msg>) {
+    s.held_n += 1
+    cmds.after(std.time.millis(700), .KeyFree(s.held_n))
+}
+
 priv fn State.right_click(mut s: State, move on: Spot, x: f32, y: f32) {
     if on is .Row(i) && s.row(i) is .Some(r) && !s.sel.contains(r.mark) {
         let mark = r.mark.clone()
@@ -1093,7 +1155,7 @@ priv fn State.right_click(mut s: State, move on: Spot, x: f32, y: f32) {
     } else if !d.list.is_empty() {
         items.push(Choice { label: "Play", symbol: "play.fill", act: .Play })
         items.push(Choice { label: "Shuffle", symbol: "shuffle", act: .PlayMixed })
-        items.push(Choice { label: "Add to the queue", symbol: "text.append", act: .InLine })
+        items.push(Choice { label: "Add to the queue", symbol: "text.append", act: .InLine, keys: "Q" })
         let mine = false
         let have = false
         for q in s.lib.side { if q.uri == d.list {
@@ -1109,31 +1171,31 @@ priv fn State.right_click(mut s: State, move on: Spot, x: f32, y: f32) {
             } else {
                 items.push(Choice { label: if have { "Remove from your library" } else { "Add to your library" }, symbol: if have { "minus.circle" } else { "plus.circle" }, act: .Follow, line: true })
             }
-            if !mine { items.push(Choice { label: "Start a radio", symbol: "dot.radiowaves.left.and.right", act: .Radio }) }
-            if d.list.starts_with("spotify:") { items.push(Choice { label: "Copy the link", symbol: "link", act: .CopyLink }) }
+            if !mine { items.push(Choice { label: "Start a radio", symbol: "dot.radiowaves.left.and.right", act: .Radio, keys: "R" }) }
+            if d.list.starts_with("spotify:") { items.push(Choice { label: "Copy the link", symbol: "link", act: .CopyLink, keys: "S" }) }
             if mine { items.push(Choice { label: "Delete", symbol: "trash", act: .DeleteList, line: true, grave: true }) }
         }
     } else if !d.songs.is_empty() {
         let one = s.lib.songs.get(d.songs[0])
         let local = one.is_local()
         let liked = s.lib.liked.contains(d.songs[0])
-        if !local { items.push(Choice { label: "Add to playlist", symbol: "plus", act: .AddTo, more: true }) }
+        if !local { items.push(Choice { label: "Add to playlist", symbol: "plus", act: .AddTo, more: true, keys: "P" }) }
         if on is .Row(_) && s.open_list() is .Some(l) && l.can_edit && l.uri != LIKED { items.push(Choice { label: "Remove from this playlist", symbol: "minus.circle", act: .Remove, keys: key_on("⌫") }) }
-        if !local { items.push(Choice { label: if liked { "Remove from Liked Songs" } else { "Save to Liked Songs" }, symbol: if liked { "heart.slash" } else { "heart" }, act: .Like }) }
+        if !local { items.push(Choice { label: if liked { "Remove from Liked Songs" } else { "Save to Liked Songs" }, symbol: if liked { "heart.slash" } else { "heart" }, act: .Like, keys: "L" }) }
         if !(on is .Now) {
             items.push(Choice { label: "Play next", symbol: "text.line.first.and.arrowtriangle.forward", act: .PlayNext })
-            items.push(Choice { label: "Add to queue", symbol: "text.append", act: .InLine })
+            items.push(Choice { label: "Add to queue", symbol: "text.append", act: .InLine, keys: "Q" })
         }
         if on is .Line(_) { items.push(Choice { label: "Remove from queue", symbol: "xmark", act: .Unline }) }
         if d.songs.len() == 1 && !local {
             let names = one.by.split(", ")
             let several = one.by_uris.len() > 1 && names.len() == one.by_uris.len()
-            items.push(Choice { label: "Go to song radio", symbol: "dot.radiowaves.left.and.right", act: .Radio, line: true })
-            items.push(Choice { label: "Go to artist", symbol: "person", act: .Artist, more: several })
+            items.push(Choice { label: "Go to song radio", symbol: "dot.radiowaves.left.and.right", act: .Radio, line: true, keys: "R" })
+            items.push(Choice { label: "Go to artist", symbol: "person", act: .Artist, more: several, keys: key_on("⌥A") })
             if several { for i in 0..names.len() { subs.push(Choice { label: names[i].clone(), symbol: "person", act: .ArtistNo(i) }) } }
             items.push(Choice { label: "Go to album", symbol: "square.stack", act: .Album })
             items.push(Choice { label: "View credits", symbol: "info.circle", act: .Credits })
-            items.push(Choice { label: "Copy link", symbol: "link", act: .CopyLink, line: true })
+            items.push(Choice { label: "Copy link", symbol: "link", act: .CopyLink, line: true, keys: "S" })
         }
         if d.songs.len() == 1 && local { items.push(Choice { label: on_pc("Show in the Finder"), symbol: "folder", act: .Reveal, line: true }) }
     }
@@ -1296,6 +1358,27 @@ priv fn State.adder_tick(mut s: State, uri: str, mut cmds: ui.Cmds<Msg>) {
     }
     a.has.insert(uri.clone(), if all { [] } else { [i for i in 0..a.songs.len()] })
     s.adder = .Some(a)
+}
+
+/// What an address or a link of Spotify's points at. Its web pages write `spotify://track/..` too.
+priv fn uri_in(text: str) -> Option<librespot.Uri> { (try librespot.Uri.parse(text.replace("spotify://", "https://open.spotify.com/"))).ok() }
+
+/// Opens the page it points at. Nothing plays by it.
+fn State.open_link(mut s: State, text: str, mut cmds: ui.Cmds<Msg>) {
+    s.asking = false
+    // Until the sign-in is through, no page of Spotify's can be read: it opens then.
+    if !(s.who is .In { .. }) {
+        s.link = text.clone()
+        if s.who is .Guest { s.say("Sign in to Spotify to open this link", .Plain, mut cmds) }
+        return
+    }
+    match uri_in(text) {
+        .Some(u) => if !(u.kind is .Track | .Episode) { s.go(.List(u.text())) } else if s.offline { s.say("No connection to Spotify", .Plain, mut cmds) } else {
+            s.link_from = s.place.key()
+            s.asks.push(.PageOf(u.text()))
+        }
+        .None => s.say("Bloodify can't open this link", .Plain, mut cmds)
+    }
 }
 
 /// `https://open.spotify.com/track/..`

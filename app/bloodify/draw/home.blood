@@ -134,7 +134,7 @@ fn draw_settings(mut v: ui.View<Msg>, look: Look, s: State) {
             }
             v.rect("langLine", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(white(0.07)) }) })
             v.row("release", ui.Box { h: px(68.0), gap: 14.0, align: .Center }) { v =>
-                setting(mut v, "s", "Bloodify 0.2.4-win.2", if s.russian { "Обновления Windows x64" } else { "Windows x64 updates" })
+                setting(mut v, "s", "Bloodify 0.3.0-win.1", if s.russian { "Обновления Windows x64" } else { "Windows x64 updates" })
                 pill(mut v, "updates", s.check_label(), "", false, .CheckUpdate)
             }
             v.rect("releaseLine", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(white(0.07)) }) })
@@ -162,6 +162,13 @@ fn draw_settings(mut v: ui.View<Msg>, look: Look, s: State) {
             v.rect("l6", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(white(0.07)) }) })
             draw_solo_row(mut v, s)
         }
+        if !s.in_panel {
+            v.rect("l7", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(white(0.07)) }) })
+            v.row("even", ui.Box { h: px(68.0), align: .Center }) { v =>
+                setting(mut v, "s", s.tr("Normalize volume"), s.tr("Every song about as loud as the others"))
+                ui.kit.switch(mut v, "on", "", s.even, Msg.Even, .Dark)
+            }
+        }
         v.rect("l4", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(white(0.07)) }) })
         v.row("eq", ui.Box { h: px(68.0), align: .Center }) { v =>
             setting(mut v, "s", s.tr("Equalizer"), if !s.eq_on { s.tr("Off") } else if s.preset < 12 { s.tr(preset_name(s.preset)) } else { s.tr("Your own curve") })
@@ -177,6 +184,13 @@ fn draw_settings(mut v: ui.View<Msg>, look: Look, s: State) {
                 symbol(mut v, s.way(), "i", "folder.fill", 20.0, 13.0, 2, ink(BLOOD))
                 line(mut v, "t", s.folders[i], .Fill, type_of(14.5, REGULAR, 0xc9bfc1))
                 icon(mut v, s.way(), "x", "xmark", "Remove the folder", 28.0, 11.0, DIM, .DropFolder(i))
+            }
+        }
+        if std.os.target() is .Windows {
+            v.rect("l8", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(white(0.07)) }) })
+            v.row("links", ui.Box { h: px(68.0), align: .Center }) { v =>
+                setting(mut v, "s", s.tr("Spotify's links"), s.tr("Songs and lists from the browser open here, once you choose Bloodify for them in Windows"))
+                pill(mut v, "b", s.tr("Choose"), "", false, .TakeLinks)
             }
         }
         v.rect("l5", ui.Box { h: px(1.0), style: v.style(ui.Style { bg: .Some(white(0.07)) }) })
@@ -206,6 +220,6 @@ fn draw_settings(mut v: ui.View<Msg>, look: Look, s: State) {
 
 /// Every key and what it does, as Settings and the sheet of keys write them.
 fn all_keys(s: State) -> Vec<(str, str)> {
-    let all = [("V", s.tr("The visualizer, and back")), ("⌘ +  ⌘ −  ⌘ 0", s.tr("Larger, smaller, as it was")), (s.tr("Space"), s.tr("Play and pause")), ("⌘ ←  ⌘ →", s.tr("The song before, the next song")), ("← →", s.tr("5 seconds back, 5 on")), ("⌘ ↑  ⌘ ↓", s.tr("Louder, quieter")), ("⌘ K", s.tr("Every command, every playlist")), ("⌘ L", s.tr("Search")), ("⌘ [  ⌘ ]", s.tr("Back, forward")), ("⌘ F", s.tr("Find in this list, or search")), ("L  Q  E", s.tr("Lyrics, queue, equalizer")), ("S  R  M", s.tr("Shuffle, repeat, mute")), ("A", s.tr("Add the song to a playlist")), ("⌘ Z", s.tr("Undo")), ("?", s.tr("All keys"))]
+    let all = [("V", s.tr("The visualizer, and back")), ("⌘ +  ⌘ −  ⌘ 0", s.tr("Larger, smaller, as it was")), (s.tr("Space"), s.tr("Play and pause")), ("⌘ ←  ⌘ →", s.tr("The song before, the next song")), ("← →", s.tr("5 seconds back, 5 on")), ("⌘ ↑  ⌘ ↓", s.tr("Louder, quieter")), ("⌘ K", s.tr("Every command, every playlist")), ("⌘ L", s.tr("Search")), ("⌘ [  ⌘ ]", s.tr("Back, forward")), ("⌘ F", s.tr("Find in this list, or search")), ("L  Q  E", s.tr("Lyrics, queue, equalizer")), ("S  R  M", s.tr("Shuffle, repeat, mute")), ("A", s.tr("Add the song to a playlist")), ("↑  ↓", s.tr("Choose a song in the list")), ("⌥ J", s.tr("Open its menu")), ("⌘ Z", s.tr("Undo")), ("?", s.tr("All keys"))]
     [(s.key_here(k), t.clone()) for (k, t) in all if !s.key_here(k).is_empty()]
 }

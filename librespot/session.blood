@@ -82,10 +82,14 @@ pub linear struct Session {
     priv plan_until: u64
     /// The song that will be wanted first: its key is asked for as soon as we are signed in.
     priv first: Option<Wanted>
+    /// Such a song was named, known or not: the country and the plan are not waited for.
+    priv song_first: bool
     /// Whose key was asked for ahead.
     priv asked: Option<Wanted>
     /// Whether the tokens will be needed at once; their first requests, 0 for none.
     priv hurry: bool
+    /// What Spotify was too busy to tell of when it was last asked.
+    priv unsure: Set<Uri>
     priv client_early: u64
     priv login_early: u64
     /// Whether the servers were remembered from the last time, since when, and the question for new ones.
@@ -163,21 +167,25 @@ pub fn sign_out() needs { Vault } fails { Error } { Vault.erase()? }
 
 /// A session from the sign-in this Mac keeps. With `first`, the song that `Session.song` will be asked for at once, it
 /// does not wait for the country and the plan, and has the song's key and what else it needs on their way already. A plan
-/// that is not Premium then shows in the next call.
-pub fn Session.open(move config: Config = Config {}, first: Option<Uri> = .None, quality: Quality = .High) -> Session needs { World } fails { Error } {
+/// that is not Premium then shows in the next call. With `more`, other things are asked for right after: the tokens for
+/// them come while we sign in, which a song on the disk does without.
+pub fn Session.open(move config: Config = Config {}, first: Option<Uri> = .None, quality: Quality = .High, more: bool = false) -> Session needs { World } fails { Error } {
     let began = std.sys.Clock.now()
     let .Some(data) = Vault.load()? else { fail .SignedOut }
     let .Some(k) = kept_from(data) else { fail .SignedOut }
     let device = k.device.clone()
     let s = session_new(move config, k.credential.clone(), move device, k.app.clone(), began)
     step(s, "Keychain read")
+    s.hurry = more
     if first is .Some(u) {
         let facts = facts_of(s, u, quality)
         if facts is .Some(f) { s.first = .Some(Wanted { song: u.id, file: f.file.id }) }
-        s.hurry = if facts is .Some(f) { !looks_whole(f.file.id) } else { true }
-        step(s, if facts is .None { "nothing known of the first song" } else if s.hurry { "the first song is known" } else { "the first song is on the disk" })
-        tokens_ahead(mut s)
+        s.song_first = true
+        let whole = if facts is .Some(f) { looks_whole(f.file.id) } else { false }
+        if !whole { s.hurry = true }
+        step(s, if facts is .None { "nothing known of the first song" } else if whole { "the first song is on the disk" } else { "the first song is known" })
     }
+    tokens_ahead(mut s)
     session_begin(move s)?
 }
 
@@ -240,7 +248,7 @@ priv fn session_new(move config: Config, move credential: Credential, move devic
         client_token: .None, access_token: .None,
         app, app_token: .None, app_calm: 0, client_calm: 0, graph_calm: 0, lost_queries: [], opened: [], mosaics: Map.new(), live: Live {},
         key_seq: 0, key_answer: .None, key_sent: 0, key_wait_until: 0, key_refusals: 0, key_given: false, key_code: (0, 0), mail_seq: 0, mail: .None,
-        began, plan_until: 0, first: .None, asked: .None, hurry: false, client_early: 0, login_early: 0, recalled: false, servers_day: 0, look: 0,
+        began, plan_until: 0, first: .None, song_first: false, asked: .None, hurry: false, unsure: Set.new(), client_early: 0, login_early: 0, recalled: false, servers_day: 0, look: 0,
     }
 }
 
@@ -428,8 +436,9 @@ priv fn session_try(mut s: Session, host: str, port: u16) needs { World } fails 
     // The country and the plan come by themselves in the first moments; which songs play depends on them.
     s.plan_until = std.sys.Clock.now() + 5 * SECOND
     step(s, "signed in")
-    if s.hurry || s.first is .Some(_) {
+    if s.song_first {
         // Someone waits for a song, so that goes before.
+        s.song_first = false
         if s.first is .Some(w) { key_ahead(mut s, w.song, w.file) }
         s.first = .None
         tokens_ahead(mut s)

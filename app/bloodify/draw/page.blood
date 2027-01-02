@@ -63,15 +63,15 @@ fn draw_main(mut v: ui.View<Msg>, look: Look, s: State) {
                     v.col("titles", ui.Box { h: px(page.head) }) { v => if page.head > 0.0 && !s.sticks() { draw_titles(mut v, s) } }
                 } else if b < 2 + page.rows {
                     let i = b - 2
-                    if !s.rolling { draw_song(mut v, look, s, i, w) } else {
-                        // Only this row's own cover counts: others come all the time while one rolls.
-                        let n = if s.place is .Search { s.found.songs[i] } else if s.row(i) is .Some(r) { r.song } else { 0 }
-                        let its = look.covers.get(s.lib.songs.get(n).cover, false)
-                        if v.begin_memo_prefixed("song", i, stamp([s.roll, s.stirs, s.lib.rev, s.playing, if s.play.on { 1 } else { 0 }, bits(w), n.to_u64(), if its.is_none() { 0 } else { 1 }])) is .Some(g) {
-                            draw_song(mut v, look, s, i, w)
-                            v.end_memo(move g)
+                    if page.discs.contains(i) {
+                        v.col_at("disc", i, ui.Box { h: px(DISC_H + ROW) }) { v =>
+                            v.row("name", ui.Box { h: px(DISC_H), gap: 14.0, align: .Center, pad: ui.Insets.xy(32.0, 0.0) }) { v =>
+                                symbol(mut v, s.way(), "i", "opticaldisc", s.number_w(), 16.0, 1, ink(DIM))
+                                line(mut v, "t", "Disc ${if s.row(i) is .Some(r) { s.lib.songs.get(r.song).disc.to_u64() } else { 0 }}", .Fill, type_of(15.0, HALF, DIM))
+                            }
+                            draw_row(mut v, look, s, i, w)
                         }
-                    }
+                    } else { draw_row(mut v, look, s, i, w) }
                 } else if b < 2 + page.rows + page.shelves.len() {
                     let k = b - 2 - page.rows
                     v.col_at("shelf", k, ui.Box { h: px(page.shelves[k]), pad: ui.Insets.xy(32.0, 0.0) }) { v =>
@@ -98,12 +98,15 @@ fn draw_main(mut v: ui.View<Msg>, look: Look, s: State) {
             }
         }
         v.on_input { move e => match e.kind {
+            // Before every turn of the wheel the toolkit tells where the pointer is. To light a row that the turn moves on would
+            // draw the window once more for nothing.
+            .Move if s.rolling && e.rect.x + e.x == s.rolled_x && e.rect.y + e.y == s.rolled_y && !(s.drag is .Some(_)) => .Pass
             .Move if !(s.drag is .Some(_)) => {
-                let at: Option<u64> = if s.spot_at(e.rect.x + e.x, e.rect.y + e.y) is .Row(i) { .Some(i) } else { .None }
+                let at = s.row_under(e.rect.x + e.x, e.rect.y + e.y)
                 if at == s.lit { .Pass } else { .Send(.RowOver(at)) }
             }
             .Leave => if s.lit.is_none() { .Pass } else { .Send(.RowOver(.None)) }
-            _ => list_input(e, s, .Scroll(wheel_of(e)))
+            _ => list_input(e, s, .Roll { by: wheel_of(e), x: e.rect.x + e.x, y: e.rect.y + e.y })
         } }
         if s.drag is .Some(d) && d.live && s.target(d) is .Before { row, .. } {
             let y = page.top_of_row(row) - off
@@ -114,6 +117,19 @@ fn draw_main(mut v: ui.View<Msg>, look: Look, s: State) {
         if s.asking { draw_asked(mut v, s) }
         draw_top(mut v, look, s, off, light)
         draw_scrollbar(mut v, s.rolling, off, page.height(), h, s.over_h())
+    }
+}
+
+/// A song on the page; while it rolls, as it was drawn before.
+fn draw_row(mut v: ui.View<Msg>, look: Look, s: State, i: u64, w: f32) {
+    if !s.rolling { draw_song(mut v, look, s, i, w) } else {
+        // Only this row's own cover counts: others come all the time while one rolls.
+        let n = if s.place is .Search { s.found.songs[i] } else if s.row(i) is .Some(r) { r.song } else { 0 }
+        let its = look.covers.get(s.lib.songs.get(n).cover, false)
+        if v.begin_memo_prefixed("song", i, stamp([s.roll, s.stirs, s.lib.rev, s.playing, if s.play.on { 1 } else { 0 }, bits(w), n.to_u64(), if its.is_none() { 0 } else { 1 }])) is .Some(g) {
+            draw_song(mut v, look, s, i, w)
+            v.end_memo(move g)
+        }
     }
 }
 
@@ -191,7 +207,7 @@ fn round_play(mut v: ui.View<Msg>, look: Look, key: str, s: State, uri: str, siz
         unseen(mut v, "b", if on { s.tr("Pause") } else { s.tr("Play") }, ui.Style { corners: .Circle, bg: .Some(ui.Color.clear()), hover_bg: .Some(white(0.14)), pressed_bg: .Some(ink(0x000000, 0.2)) }, if mine { .Toggle } else { .PlayList { uri: uri.clone(), mixed: false } })
         sign(mut v, look, "i", if on { "pause" } else { "play" }, size, size * 0.46, 0xffffff, true)
     }
-    tip(mut v, if on { "Pause" } else { "Play" }, (!s.rolling && v.hover_within(v.scope_id().child(key))))
+    tip(mut v, s.way(), if on { "Pause" } else { "Play" }, (!s.rolling && v.hover_within(v.scope_id().child(key))))
 }
 
 /// The largest type in which `text` fits on one line of `w`, of a poster's sizes.
@@ -366,6 +382,9 @@ fn draw_song(mut v: ui.View<Msg>, look: Look, s: State, i: u64, w: f32) {
     let hot = (!s.rolling && (s.lit == .Some(i) || v.hover_within(id)))
     let dead = !song.blocked.is_empty()
     let tight = w < 520.0
+    // Each disc counts from one.
+    let first: u64 = 0
+    for d in s.discs() { if d <= i { first = d } }
     v.row_at("song", i, ui.Box { h: px(ROW), pad: ui.Insets.xy(if tight { 8.0 } else { 20.0 }, 1.0) }) { v =>
         let st = v.style(ui.Style { radius: 8.0, bg: .Some(if chosen { white(0.13) } else if hot { white(0.06) } else { ui.Color.clear() }) })
         v.row("r", ui.Box { h: .Fill, gap: 14.0, align: .Center, pad: ui.Insets.xy(12.0, 0.0), style: st }) { v =>
@@ -378,7 +397,7 @@ fn draw_song(mut v: ui.View<Msg>, look: Look, s: State, i: u64, w: f32) {
                 } else if playing {
                     symbol(mut v, s.way(), "on", if s.play.on { "waveform" } else { "pause.fill" }, 30.0, 14.0, 1, ink(BLOOD))
                 } else {
-                    v.col("c", ui.Box { h: .Fill, justify: .Center }) { v => v.text_box("t", "${i + 1}", .Fill, px(21.0), v.style(ui.Style { color: .Some(ink(FAINT)), font: ui.Font.aligned(14.5, DIGITS, .Center) })) }
+                    v.col("c", ui.Box { h: .Fill, justify: .Center }) { v => v.text_box("t", "${i + 1 - first}", .Fill, px(21.0), v.style(ui.Style { color: .Some(ink(FAINT)), font: ui.Font.aligned(14.5, DIGITS, .Center) })) }
                 }
             }
             if !album { cover(mut v, look, "c", song.cover, song.album, 44.0, 4.0) }

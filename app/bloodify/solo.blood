@@ -9,6 +9,8 @@ pub enum ToSolo {
     Key(str)
     /// Asks macOS whether we may hear Soloist, for the pictures and the equalizer.
     Listen
+    /// Whether it makes every song as loud as the others; from its next start on.
+    Even(bool)
     Off
     /// Removes the key, the pairing and the program.
     Forget
@@ -74,6 +76,17 @@ priv fn plain(s: soloist.State) -> SoloState {
     }
 }
 
+priv fn Solo.stands(p: Solo) -> News needs { SoloWorld } {
+    .Solo { state: plain(p.s.state()), hears: p.hears, account: if p.s.state() is .Ready { account } { account.clone() } else { "" } }
+}
+
+/// How Soloist is called among Spotify's devices: with this computer's name, or two at home can't be told apart.
+pub fn device_name() -> str needs { std.sys.Env } {
+    let host = std.sys.Env.hostname() ?? ""
+    let name = host.split(".")[0].replace("-", " ").trim()
+    if name.is_empty() { "Bloodify" } else { "Bloodify on $name" }
+}
+
 /// The next song goes to Soloist so long before the end: late, as it can't be taken back.
 const HAND_OVER: u64 = 12_000
 
@@ -107,6 +120,8 @@ priv fn Solo.hear(mut p: Solo, ring: std.sync.Mutex<Ring>) needs { SoloWorld } {
     let _none = std.mem.replace(mut p.tap, move t)
     if move _none is .Some(x) { sound.Tap.close(move x) }
     if (p.tap is .None) || (p.speaker is .None) { p.unhear() }
+    // It has not been silent before it was heard.
+    p.still = std.sys.Clock.now()
     if p.speaker is .Some(x) { if p.on { x.resume() } }
     p.turn += 1
     ring.with { mut r => r.anew(p.turn) }
@@ -380,6 +395,7 @@ priv fn Solo.look(mut p: Solo, news: std.sync.Channel<News>, told: std.sync.Chan
         // The permission was taken away, or the song is silent there: it is heard by itself, and macOS is asked again which.
         p.hears = .Unknown
         p.unhear()
+        p.tapped = 0
         p.level()
         new = true
     }
@@ -389,7 +405,7 @@ priv fn Solo.look(mut p: Solo, news: std.sync.Channel<News>, told: std.sync.Chan
         if p.speaker is .Some(x) { x.pause() }
         let _ = told.try_send(.Unplugged)
     }
-    if new { let _ = news.try_send(.Solo { state: plain(p.s.state()), hears: p.hears }) }
+    if new { let _ = news.try_send(p.stands()) }
     new || told.len() > had
 }
 
@@ -415,6 +431,7 @@ pub fn solo_on(silent: bool, config: soloist.Config, inbox: std.sync.Channel<ToS
             match move x {
                 .Quit => return
                 .Start => p.s.start()
+                .Even(on) => p.s.even(on)
                 .Key(text) => {
                     let good = p.s.take_key(text) ?? false
                     if good { p.s.start() } else { let _ = news.try_send(.SoloKeyBad) }
@@ -426,7 +443,7 @@ pub fn solo_on(silent: bool, config: soloist.Config, inbox: std.sync.Channel<ToS
                     if c is .None { p.hears = .No }
                     let old = std.mem.replace(mut p.check, move c)
                     if move old is .Some(o) { sound.CaptureCheck.close(move o) }
-                    let _ = news.try_send(.Solo { state: plain(p.s.state()), hears: p.hears })
+                    let _ = news.try_send(p.stands())
                 }
                 .Off => {
                     p.obey(.Stop)

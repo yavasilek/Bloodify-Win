@@ -23,8 +23,8 @@
 #include <wctype.h>
 
 // The same as in `build.sh`; `release.sh` makes sure of it.
-#define VERSION "0.2.4"
-#define WIN_SUFFIX "-win.2"
+#define VERSION "0.3.0"
+#define WIN_SUFFIX "-win.1"
 
 uint64_t blood_ui_post_event(uint64_t host, uint64_t kind, uint64_t mods, int64_t a, int64_t b);
 float blood_ui_ui_scale(uint64_t host);
@@ -74,7 +74,7 @@ typedef struct { int32_t what; double value; } Said;
 static SRWLOCK g_lock = SRWLOCK_INIT;
 static Said g_said[64];
 static uint32_t g_head, g_tail;
-static wchar_t *g_paths[64]; // of the folders chosen, in step with the 40s in `g_said`
+static wchar_t *g_paths[64]; // of the folders chosen and the links to open, in step with the 40s and 44s in `g_said`
 static uint32_t g_path_head, g_path_tail;
 
 static void say(int32_t what, double value) {
@@ -90,6 +90,14 @@ int32_t bl_next(double *value) {
     ReleaseSRWLockExclusive(&g_lock);
     if (s.what) *value = s.value;
     return s.what;
+}
+// The same with words, which it takes: they come from CoTaskMemAlloc.
+static void say_with(int32_t what, wchar_t *p) {
+    AcquireSRWLockExclusive(&g_lock);
+    bool room = g_path_tail - g_path_head < 64 && g_tail - g_head < 64;
+    if (room) g_paths[g_path_tail++ % 64] = p;
+    ReleaseSRWLockExclusive(&g_lock);
+    if (room) say(what, 0); else CoTaskMemFree(p);
 }
 uint64_t bl_path(uint8_t *out, size_t room) {
     AcquireSRWLockExclusive(&g_lock);
@@ -119,12 +127,7 @@ static DWORD WINAPI choose(void *arg) {
         wchar_t *p = NULL;
         if (SUCCEEDED(all->lpVtbl->GetItemAt(all, i, &x))) x->lpVtbl->GetDisplayName(x, SIGDN_FILESYSPATH, &p);
         LET_GO(x);
-        if (!p) continue;
-        AcquireSRWLockExclusive(&g_lock);
-        bool room = g_path_tail - g_path_head < 64 && g_tail - g_head < 64;
-        if (room) g_paths[g_path_tail++ % 64] = p;
-        ReleaseSRWLockExclusive(&g_lock);
-        if (room) say(40, 0); else CoTaskMemFree(p);
+        if (p) say_with(40, p);
     }
     LET_GO(all);
     LET_GO(d);
@@ -265,6 +268,31 @@ static void taskbar_show_playing(int32_t state) {
     int32_t playing = state == 1 ? 1 : 0;
     if (g_thumb_playing != playing) taskbar_playing_it(g_thumb_window, playing);
     ReleaseSRWLockExclusive(&g_thumb_lock);
+}
+
+// The song's progress on the taskbar's button: green, yellow while it is paused. It is drawn anew only as often as it can be seen
+// to move, some 50 times in a song.
+#define PROGRESS_TIMER 0xB100F
+static double g_long, g_at;
+static ULONGLONG g_at_ms;
+static int32_t g_goes;
+static void taskbar_progress(void) {
+    double at = g_at + (g_goes == 1 ? (double)(GetTickCount64() - g_at_ms) / 1000.0 : 0);
+    AcquireSRWLockExclusive(&g_thumb_lock);
+    if (g_taskbar && g_thumb_window) {
+        g_taskbar->lpVtbl->SetProgressState(g_taskbar, g_thumb_window, !g_goes ? TBPF_NOPROGRESS : g_goes == 1 ? TBPF_NORMAL : TBPF_PAUSED);
+        if (g_goes) g_taskbar->lpVtbl->SetProgressValue(g_taskbar, g_thumb_window, (ULONGLONG)(fmin(fmax(at, 0), g_long) * 1000.0), (ULONGLONG)(g_long * 1000.0));
+    }
+    ReleaseSRWLockExclusive(&g_thumb_lock);
+}
+static void taskbar_show_progress(double length, double at, int32_t state) {
+    g_long = length;
+    g_at = at;
+    g_at_ms = GetTickCount64();
+    g_goes = length > 0 ? state : 0;
+    if (!g_window) return;
+    if (g_goes == 1) SetTimer(g_window, PROGRESS_TIMER, (UINT)(fmin(fmax(length / 50, 1), 30) * 1000), NULL); else KillTimer(g_window, PROGRESS_TIMER);
+    taskbar_progress();
 }
 
 // A notification arrives again when Explorer starts afresh or the taskbar's ink changes.
@@ -522,7 +550,10 @@ static void use_now(const uint8_t *name, size_t nn, const uint8_t *by, size_t bn
     last_state = state;
     taskbar_show_playing(state);
     if (!g_controls) return;
-    if (remember) put_place(length, at);
+    if (remember) {
+        put_place(length, at);
+        taskbar_show_progress(length, at, state);
+    }
     g_controls->lpVtbl->put_IsEnabled(g_controls, state != 0);
     g_controls->lpVtbl->put_PlaybackStatus(g_controls, state == 0 ? MediaPlaybackStatus_Closed : state == 1 ? MediaPlaybackStatus_Playing : MediaPlaybackStatus_Paused);
     Panel *p = NULL;
@@ -618,9 +649,64 @@ static void take_place(void) {
 // How many copies the clipboard had seen when the person went to get a key; 0 while nobody does.
 static DWORD g_copies;
 
+// ---- Spotify's links, `spotify:..`: Windows starts us with one once the person has chosen us for them
+
+#define LINK_MOST 2000
+#define LINK_MARK 0x626c6e6b
+// Anybody may send one, a web page too. It opens a page here and does nothing else.
+static bool is_link(const wchar_t *p, size_t n) { return n > 8 && n <= LINK_MOST && !_wcsnicmp(p, L"spotify:", 8); }
+// The one that we were started with, or NULL. For LocalFree.
+static wchar_t *link_given(void) {
+    int n = 0;
+    wchar_t *out = NULL, **all = CommandLineToArgvW(GetCommandLineW(), &n);
+    if (all && n == 2 && is_link(all[1], wcslen(all[1]))) out = StrDupW(all[1]);
+    LocalFree(all);
+    return out;
+}
+static void take_link(const wchar_t *p, size_t n) {
+    if (!is_link(p, n)) return;
+    wchar_t *mine = CoTaskMemAlloc((n + 1) * sizeof *mine);
+    if (!mine) return;
+    memcpy(mine, p, n * sizeof *mine);
+    mine[n] = 0;
+    say_with(44, mine);
+}
+static bool put_key(const wchar_t *key, const wchar_t *name, const wchar_t *value) {
+    return !SHSetValueW(HKEY_CURRENT_USER, key, name, REG_SZ, value, (DWORD)((wcslen(value) + 1) * sizeof *value));
+}
+// Names us to Windows as one that can open them, and shows where the person chooses: no program may choose that itself.
+void bl_links(void) {
+    wchar_t at[MAX_PATH], run[MAX_PATH + 16], icon[MAX_PATH + 16];
+    DWORD n = GetModuleFileNameW(NULL, at, MAX_PATH);
+    if (!n || n == MAX_PATH) return;
+    swprintf_s(run, MAX_PATH + 16, L"\"%ls\" \"%%1\"", at);
+    swprintf_s(icon, MAX_PATH + 16, L"\"%ls\",0", at);
+    if (put_key(L"Software\\Classes\\BloodifyWin.Link", NULL, L"Bloodify") &&
+        put_key(L"Software\\Classes\\BloodifyWin.Link", L"URL Protocol", L"") &&
+        put_key(L"Software\\Classes\\BloodifyWin.Link\\DefaultIcon", NULL, icon) &&
+        put_key(L"Software\\Classes\\BloodifyWin.Link\\shell\\open\\command", NULL, run) &&
+        put_key(L"Software\\Bloodify-Win\\Capabilities", L"ApplicationName", L"Bloodify") &&
+        put_key(L"Software\\Bloodify-Win\\Capabilities", L"ApplicationDescription", L"Plays your Spotify library and the songs on your PC") &&
+        put_key(L"Software\\Bloodify-Win\\Capabilities", L"ApplicationIcon", icon) &&
+        put_key(L"Software\\Bloodify-Win\\Capabilities\\UrlAssociations", L"spotify", L"BloodifyWin.Link") &&
+        put_key(L"Software\\RegisteredApplications", L"Bloodify-Win", L"Software\\Bloodify-Win\\Capabilities")) SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, NULL, NULL);
+    ShellExecuteW(NULL, L"open", L"ms-settings:defaultapps?registeredAppUser=Bloodify-Win", NULL, NULL, SW_SHOWNORMAL);
+}
+
 #define WAKE_TIMER 0xB100D
 static LRESULT CALLBACK beside(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR id, DWORD_PTR data) {
     (void)id; (void)data;
+    if (m == WM_COPYDATA) {
+        const COPYDATASTRUCT *c = (const COPYDATASTRUCT *)b;
+        if (c->dwData != LINK_MARK) return DefSubclassProc(w, m, a, b);
+        take_link(c->lpData, c->cbData / sizeof(wchar_t));
+        return TRUE;
+    }
+    if (m == WM_MOUSEWHEEL) {
+        // A wheel with notches rolls 70 % further than the toolkit would. A touchpad comes in small steps and stays as it is.
+        int by = GET_WHEEL_DELTA_WPARAM(a);
+        if (by % WHEEL_DELTA == 0 && abs(by) < 10000) return DefSubclassProc(w, m, MAKEWPARAM(GET_KEYSTATE_WPARAM(a), (WORD)(SHORT)(by * 17 / 10)), b);
+    }
     if (m == WM_RBUTTONDOWN || m == WM_RBUTTONUP) {
         // The toolkit leaves the right button alone. Here it goes the way of the left one: 4 is down, 5 is up, the place in
         // sixteenths of a point, the button from bit 16 on.
@@ -635,12 +721,14 @@ static LRESULT CALLBACK beside(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR id, 
         UINT id = (UINT)LOWORD(a);
         if (id == THUMB_TOGGLE || id == THUMB_NEXT || id == THUMB_PREV) { say((int32_t)id, 0); return 0; }
     }
+    if (m == WM_TIMER && a == PROGRESS_TIMER) { taskbar_progress(); return 0; }
     if (m == WM_TIMER && a == ART_TIMER) { retry_now(); return 0; }
     if (m == WM_ACTIVATE && LOWORD(a) != WA_INACTIVE && g_copies) say(41, 0);
     if (m && m == g_taskbar_created) setup_taskbar(w, true);
     if (m == WM_SETTINGCHANGE && !a && b && wcscmp((const wchar_t *)b, L"ImmersiveColorSet") == 0) setup_taskbar(w, false);
     if (m == WM_NCDESTROY) {
         KillTimer(w, ART_TIMER);
+        KillTimer(w, PROGRESS_TIMER);
         AcquireSRWLockExclusive(&g_thumb_lock);
         g_thumb_window = NULL;
         ReleaseSRWLockExclusive(&g_thumb_lock);
@@ -653,10 +741,25 @@ static LRESULT CALLBACK beside(HWND w, UINT m, WPARAM a, LPARAM b, UINT_PTR id, 
     return DefSubclassProc(w, m, a, b);
 }
 
+// Dark title bar on Windows 10 and 11, matching Bloodify's dark background (#0a0708).
+static void apply_dark_titlebar(HWND w) {
+    HMODULE dwm = LoadLibraryExW(L"dwmapi.dll", NULL, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    if (!dwm) return;
+    HRESULT(WINAPI *set_attr)(HWND, DWORD, LPCVOID, DWORD) = (void *)GetProcAddress(dwm, "DwmSetWindowAttribute");
+    if (set_attr) {
+        BOOL dark = TRUE;
+        if (FAILED(set_attr(w, 20, &dark, sizeof dark))) set_attr(w, 19, &dark, sizeof dark);
+        COLORREF cap = RGB(0x0a, 0x07, 0x08);
+        set_attr(w, 35, &cap, sizeof cap);
+    }
+    FreeLibrary(dwm);
+}
+
 int32_t bl_setup(uint64_t host) {
     atomic_store(&g_host, host);
     g_window = ui_win_hwnd_for_host(host);
     if (!g_window) return 0;
+    apply_dark_titlebar(g_window);
     SetWindowSubclass(g_window, beside, 1, 0);
     g_taskbar_created = RegisterWindowMessageW(L"TaskbarButtonCreated");
     // The title bar and taskbar's hover both need an icon. Use the program's own resource rather than rely on the loose
@@ -672,17 +775,37 @@ int32_t bl_setup(uint64_t host) {
     // Add the buttons now; a later notification adds them again after Explorer starts afresh.
     setup_taskbar(g_window, true);
     take_media_keys();
+    wchar_t *link = link_given();
+    if (link) take_link(link, wcslen(link));
+    LocalFree(link);
     return 1;
 }
 
+// The other one may have no window: it is still opening, or it was closed and its threads are coming to their end. Then it
+// is waited for, until it shows its window or is gone and we are the one.
 int32_t bl_alone(void) {
-    CreateMutexW(NULL, FALSE, L"Local\\io.github.yavasilek.bloodify.win");
-    if (GetLastError() != ERROR_ALREADY_EXISTS) return 1;
-    HWND w = FindWindowW(L"BloodUiWindowClass", L"Bloodify Win");
-    if (!w) return 0;
-    if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
-    SetForegroundWindow(w);
-    return 0;
+    for (ULONGLONG until = GetTickCount64() + 10000;; Sleep(50)) {
+        HANDLE m = CreateMutexW(NULL, FALSE, L"Local\\io.github.yavasilek.bloodify.win");
+        if (GetLastError() != ERROR_ALREADY_EXISTS) return 1;
+        // Ours would keep it there after the other has gone.
+        if (m) CloseHandle(m);
+        HWND w = FindWindowW(L"BloodUiWindowClass", L"Bloodify Win");
+        if (w) {
+            if (IsIconic(w)) ShowWindow(w, SW_RESTORE);
+            SetForegroundWindow(w);
+            wchar_t *link = link_given();
+            DWORD_PTR took = !link;
+            if (link) {
+                COPYDATASTRUCT c = { LINK_MARK, (DWORD)(wcslen(link) * sizeof *link), link };
+                SendMessageTimeoutW(w, WM_COPYDATA, 0, (LPARAM)&c, SMTO_ABORTIFHUNG, 3000, &took);
+            }
+            LocalFree(link);
+            // A window that has only just come doesn't listen for links yet: it is given this one again.
+            if (took || GetTickCount64() >= until) return 0;
+            continue;
+        }
+        if (GetTickCount64() >= until) return 0;
+    }
 }
 
 // Only macOS keeps the thread meanwhile in a way that the toolkit doesn't follow by itself.

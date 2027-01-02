@@ -116,6 +116,9 @@ fn draw_welcome(mut v: ui.View<Msg>, look: Look, s: State) {
 
 fn ch(c: u8) -> ui.KeyIn { .Char { ch: c.to_u32() } }
 
+/// A letter of the window that a menu may have too: while it is held from there it does nothing here.
+priv fn letter(mut v: ui.View<Msg>, s: State, c: u8, move msg: Msg) { v.key(ch(c), ui.Mods {}, if s.held == c { .StillHeld } else { msg }) }
+
 /// Every key. Those without ⌘ rest while a field is written in: it takes them first.
 fn keys(mut v: ui.View<Msg>, s: State) {
     let none = ui.Mods {}
@@ -149,12 +152,12 @@ fn keys(mut v: ui.View<Msg>, s: State) {
     v.key(.Up, cmd, .VolumeBy(LOUDER))
     v.key(.Down, cmd, .VolumeBy(0.0 - LOUDER))
     v.key(ch('v'), none, .Stage(!s.stage))
-    v.key(ch('l'), none, if s.stage { .StageWords } else { .Show(.Lyrics) })
-    v.key(ch('q'), none, .Show(.Queue))
+    letter(mut v, s, 'l', if s.stage { Msg.StageWords } else { Msg.Show(.Lyrics) })
+    letter(mut v, s, 'q', .Show(.Queue))
     v.key(ch('e'), none, .Equalizer)
-    if !s.stage { v.key(ch('p'), none, .Show(.Now)) }
-    v.key(ch('s'), none, .Shuffle)
-    v.key(ch('r'), none, .Repeat)
+    if !s.stage { letter(mut v, s, 'p', .Show(.Now)) }
+    letter(mut v, s, 's', .Shuffle)
+    letter(mut v, s, 'r', .Repeat)
     v.key(ch('m'), none, .Mute)
     v.key(ch('a'), none, .AdderNow)
     v.key(ch('f'), ui.Mods { cmd: true, ctrl: true }, .Fullscreen)
@@ -163,6 +166,7 @@ fn keys(mut v: ui.View<Msg>, s: State) {
         v.key(ch('o'), none, .StageSettings)
         return
     }
+    v.key(ch('j'), ui.Mods { opt: true }, .MenuOpen)
     v.key(ch('f'), cmd, .FilterOpen)
     v.key(ch('/'), none, .Go(.Search))
     v.key(ch('l'), cmd, .Go(.Search))

@@ -145,7 +145,7 @@ priv fn song_fill(mut g: Song) -> u64 needs { Web, Disk, Journal, std.sys.Clock 
     let start = if g.begun { std.num.min(g.at / PIECE, n - 1) } else { 0 }
     let first = n
     let coming = false
-    for k in 0..(if g.begun { n } else { std.num.min(n, BEGINNING) }) {
+    for k in 0..(if g.begun || g.all { n } else { std.num.min(n, BEGINNING) }) {
         let i = (start + k) % n
         if has_mark(g, i) { continue }
         keep_from_memory(mut g, i)

@@ -80,6 +80,13 @@ pub fn pretend_library() -> Library {
     l
 }
 
+/// Gives a made-up album a second disc, which begins with its sixth song.
+pub fn pretend_discs(mut s: State, uri: str) {
+    let .Some(l) = s.lib.list(uri) else { return }
+    let rows = [r.song for r in l.rows]
+    for i in 0..rows.len() { let _ = s.lib.songs.put(Song { disc: if i < 5 { 1 } else { 2 }, ..s.lib.songs.get(rows[i]).to_owned() }) }
+}
+
 const PRETEND_LIFE: str = "Two sisters from the coast who met a borrowed drum machine and never gave it back. Their first record was made in a kitchen between midnight and four, with the fridge switched off so that it would not be heard, and sold out of a suitcase after shows.\nFive albums later they fill halls, and still record at night. The songs are slow and warm, built from old synthesizers, tape and two voices that are hard to tell apart. What they play live is never quite what is on the record.\nThey run a small label for friends, and spend the rest of the year by the sea."
 
 pub fn pretend_albums(from: u64, n: u64) -> Vec<Card> {

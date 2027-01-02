@@ -4,29 +4,29 @@ namespace visuals
 
 pub struct Fft {
     priv n: u64
-    priv cos: Vec<f32>
-    priv sin: Vec<f32>
+    /// For each round after the first two: its turns in their order, cosines then sines.
+    priv turns: Vec<f32>
     priv rev: Vec<u64>
 }
 
 /// `n` is a power of two.
 pub fn Fft.new(n: u64) -> Fft requires n >= 4 && (n & (n - 1)) == 0 {
-    let cos: Vec<f32> = []
-    let sin: Vec<f32> = []
-    for i in 0..n / 2 {
-        let a: f64 = 6.283185307179586 * i.to_f64() / n.to_f64()
-        cos.push(std.f64.cos(a).to_f32())
-        sin.push(-std.f64.sin(a).to_f32())
+    let turns: Vec<f32> = []
+    let half: u64 = 4
+    while half < n {
+        for k in 0..half { turns.push(std.f64.cos(3.141592653589793 * k.to_f64() / half.to_f64()).to_f32()) }
+        for k in 0..half { turns.push(-std.f64.sin(3.141592653589793 * k.to_f64() / half.to_f64()).to_f32()) }
+        half *= 2
     }
     let rev: Vec<u64> = Vec.filled(n, 0u64)
     for i in 1..n {
         rev[i] = (rev[i / 2] / 2) + if i % 2 == 1 { n / 2 } else { 0 }
     }
-    Fft { n, cos, sin, rev }
+    Fft { n, turns, rev }
 }
 
 /// Forward transform in place.
-pub fn Fft.run(f: Fft, mut re: Vec<f32>, mut im: Vec<f32>) {
+pub fn Fft.run(f: Fft, mut re: [f32], mut im: [f32]) {
     let n = f.n
     for i in 0..n {
         let j = f.rev[i]
@@ -57,24 +57,36 @@ pub fn Fft.run(f: Fft, mut re: Vec<f32>, mut im: Vec<f32>) {
         i += 4
     }
     let half: u64 = 4
+    let turn: u64 = 0
     while half < n {
-        let step = n / (half * 2)
+        let cos = f.turns[turn..turn + half]
+        let sin = f.turns[turn + half..turn + half * 2]
         let at: u64 = 0
         while at < n {
-            for k in 0..half {
-                let c = f.cos[k * step]
-                let s = f.sin[k * step]
+            // Four side by side: no round has fewer.
+            let k: u64 = 0
+            while k < half {
                 let a = at + k
                 let b = a + half
-                let r = re[b] * c - im[b] * s
-                let m = re[b] * s + im[b] * c
-                re[b] = re[a] - r
-                im[b] = im[a] - m
-                re[a] += r
-                im[a] += m
+                let (c, s) = (load(cos, k), load(sin, k))
+                let (ar, ai, br, bi) = (load(re, a), load(im, a), load(re, b), load(im, b))
+                let r = br * c - bi * s
+                let m = br * s + bi * c
+                store(ar + r, mut re, a)
+                store(ai + m, mut im, a)
+                store(ar - r, mut re, b)
+                store(ai - m, mut im, b)
+                k += 4
             }
             at += half * 2
         }
+        turn += half * 2
         half *= 2
     }
 }
+
+@inline(always)
+priv fn load(xs: [f32], at: u64) -> simd<f32, 4> { std.simd.f32x4.load_slice(xs, at) }
+
+@inline(always)
+priv fn store(v: simd<f32, 4>, mut xs: [f32], at: u64) { std.simd.f32x4.store_slice(v, mut xs, at) }

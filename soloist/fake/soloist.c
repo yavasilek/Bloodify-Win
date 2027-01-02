@@ -143,6 +143,7 @@ int main(int argc, char **argv) {
         ticks++; if (in) told();
         if (!in && (paired || !access(file("choose"), F_OK)) && ticks > 3) {
             int before = !access(file("refused"), F_OK);
+            if (is("slow") && ticks < 500) continue;
             if (is("denied")) { printf("E Auth code grant failed, error: session_access_denied\n"); fflush(stdout); unlink(file("choose")); continue; }
             if (is("badkey") || (is("passing") && !before)) { put("refused", ""); printf("login failed: make sure the API key is valid\n"); fflush(stdout); ticks = -100000; continue; }
             in = 1; put("paired", ""); printf("logged in as someone\n"); fflush(stdout); auth(); state();

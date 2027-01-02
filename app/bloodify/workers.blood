@@ -102,12 +102,18 @@ priv fn files(m: ToFiles, news: std.sync.Channel<News>) needs { std.sys.Fs, std.
             .Folders(dirs) => {
                 let songs: Vec<Song> = []
                 let rows: Vec<Row> = []
+                // A folder may lie in another one of them: each song is there once.
+                let had: Set<str> = Set.new()
                 for dir in dirs {
                     let f = try { sound.read_folder(dir)? } catch { e => {
                         let _ = news.try_send(.ListFailed { uri: "", why: "$dir can't be read: $e" })
                         continue
                     } }
                     for x in f.songs {
+                        // Windows takes both kinds of slashes, and a chosen folder comes with the other one.
+                        let at = if std.os.target() is .Windows { x.path.replace("\\", "/") } else { x.path.clone() }
+                        if had.contains(at) { continue }
+                        had.insert(at)
                         let uri = "file:${x.path}"
                         rows.push(Row { song: songs.len().to_u32(), mark: uri.clone() })
                         songs.push(Song { uri: uri.clone(), name: x.title(), by: x.tags.artist.clone(), album: x.tags.album.clone(), cover: if x.tags.has_cover { uri } else { "" }, ms: (x.tags.seconds * 1000.0).to_u64() })

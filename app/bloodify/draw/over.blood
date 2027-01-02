@@ -12,6 +12,21 @@ fn draw_behind(mut v: ui.View<Msg>, dark: f32) {
     }
 }
 
+/// What a line shows is its key: the last letter, with ⌥ when more is shown.
+priv fn menu_keys(mut v: ui.View<Msg>, items: Vec<Choice>) {
+    for c in items {
+        let n = c.keys.len()
+        if n == 0 { continue }
+        if c.act is .Remove {
+            v.key(.Backspace, ui.Mods {}, .Act(c.act))
+            v.key(.Delete, ui.Mods {}, .Act(c.act))
+        } else {
+            let letter = c.keys.byte(n - 1) + 32
+            v.key(ch(letter), ui.Mods { opt: n > 1 }, .MenuKey(c.act, letter))
+        }
+    }
+}
+
 fn draw_menu(mut v: ui.View<Msg>, s: State, m: Menu) {
     let h: f32 = 12.0
     let sub_y: f32 = 0.0
@@ -22,7 +37,10 @@ fn draw_menu(mut v: ui.View<Msg>, s: State, m: Menu) {
     draw_behind(mut v, 0.0)
     let x = std.f32.clamp(m.x, 8.0, s.w - MENU_W - 8.0)
     let y = std.f32.clamp(m.y, 8.0, s.h - h - 8.0)
-    float(mut v, "menu", x, y, MENU_W, h) { v => draw_choices(mut v, s, m.items) }
+    float(mut v, "menu", x, y, MENU_W, h) { v =>
+        menu_keys(mut v, m.items)
+        draw_choices(mut v, s, m.items)
+    }
     if m.open && !m.subs.is_empty() {
         let hh = 12.0 + m.subs.len().to_f32() * 34.0
         let left = x + MENU_W * 2.0 > s.w - 8.0

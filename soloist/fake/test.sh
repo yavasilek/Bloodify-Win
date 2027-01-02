@@ -38,6 +38,7 @@ ONLY=$1; cp web/new.tar.gz web/on
 scene key "" -
 scene download "" -
 scene play "" paired
+scene slow slow paired
 scene crash "" paired
 scene broken broken paired
 scene badkey badkey paired

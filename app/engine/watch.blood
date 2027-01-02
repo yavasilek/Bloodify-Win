@@ -1,0 +1,95 @@
+/// Who only watches what plays, and does nothing: another plugin, by way of this one's server. It says "watch" instead of a page's
+/// first word, keeps the engine for nobody, and hears texts instead of the pages' protocol, their parts with U+001F between them:
+/// `s` what plays (1 or 0, the cover's address, the song, who by, the album; nothing after the s without a song), `c` a cover as
+/// it came, `b` what the visuals' ear says of this moment, in the order of `beat_of`.
+namespace bloodify.engine
+
+priv const WATCH: str = "watch"
+/// So much ahead of what is heard, for the way to whoever looks.
+priv const AHEAD: u64 = 44 * 40
+priv const EVERY_NS: u64 = 45_000_000
+
+fn is_watch(b: [u8]) -> bool { b == std.bytes.of_str(WATCH).view_of() }
+
+/// A press comes on a line of its own, as `press` and what: `p1` is the answer, `p0` when there is no song.
+fn pressed(b: [u8]) -> Option<i32> {
+    for (what, k) in [("press toggle", 1i32), ("press next", 2i32), ("press previous", 3i32)] { if b == std.bytes.of_str(what).view_of() { return .Some(k) } }
+    .None
+}
+
+/// So long what was said of `away` counts: whoever says it says it again.
+priv const AWAY_NS: u64 = 5_000_000_000
+/// The fade, and what the speaker still has of before it.
+priv const FADE_NS: u64 = 750_000_000
+
+fn here() -> (f64, f64) { (1.0, bloodify.OPEN_HZ) }
+
+/// `away 350 400`: 350 thousandths as loud, and nothing above 400 Hz.
+fn away_said(b: [u8]) -> Option<(f64, f64)> {
+    let words = std.text.from_utf8_lossy(b).split(" ")
+    if words.len() != 3 || words[0] != "away" { return .None }
+    let gain = std.num.parse_u64(words[1]) ?? return .None
+    let hz = std.num.parse_u64(words[2]) ?? return .None
+    .Some((std.num.min(gain, 1000).to_f64() / 1000.0, std.num.clamp(hz, 40, 20_000).to_f64()))
+}
+
+struct Watch {
+    ear: visuals.Ear
+    turn: u64 = 0
+    at: u64 = 0
+    told_at: u64 = 0
+    beats: bool = false
+    song: str = "?"
+    cover: str = ""
+}
+fn Watch.new() -> Watch { Watch { ear: visuals.Ear.new() } }
+
+fn song_of(s: bloodify.State) -> (str, str) {
+    if s.who is .Out || s.who is .Waiting { return ("s", "") }
+    let .Some(n) = s.play.song else { return ("s", "") }
+    let x = s.lib.songs.get(n)
+    // Spotify's middle size is enough.
+    let cover = x.cover.replace("ab67616d0000b273", "ab67616d00001e02")
+    let gap = "\u{1f}"
+    ("s${if s.play.on { "1" } else { "0" }}$gap$cover$gap${x.name.replace(gap, " ")}$gap${x.by.replace(gap, " ")}$gap${x.album.replace(gap, " ")}", cover)
+}
+
+fn beat_of(s: visuals.Signals) -> str {
+    let out = "b"
+    for x in [s.bass, s.mid, s.high, s.loudness, s.kick, s.snare, s.hat, s.kicks, s.snares, s.hats, s.beats, s.drums, s.part, s.drop, s.flow, s.alive] {
+        if out.len() > 1 { out = "$out\u{1f}" }
+        out = "$out${(x * 1000.0 + 0.5).to_u64()}"
+    }
+    out
+}
+
+fn Engine.tell_watchers(mut e: Engine, n: bloodify.Now, t: u64, ring: std.sync.Mutex<bloodify.Ring>, wanted: std.sync.Channel<str>) needs { EngineMac } {
+    if !e.pages.any({ p => !p.watch.is_empty() }) { return }
+    let (song, cover) = song_of(e.s)
+    let heard = n.heard + n.since(t) * 441 / 10_000_000 + AHEAD
+    for p in mut e.pages {
+        if p.watch.is_empty() { continue }
+        if p.watch[0].song != song {
+            p.watch[0].song = song.clone()
+            EngineMac.send(p.line, std.bytes.of_str(song))
+            if cover != p.watch[0].cover {
+                p.watch[0].cover = cover.clone()
+                if !cover.is_empty() && p.pictures.insert(cover.clone()) { let _ = wanted.try_send(cover.clone()) }
+            }
+        }
+        if !n.playing || !e.s.play.on { continue }
+        if t - p.watch[0].told_at < EVERY_NS { continue }
+        p.watch[0].told_at = t
+        if p.watch[0].turn != n.turn {
+            p.watch[0].turn = n.turn
+            p.watch[0].at = if heard > 2 * AHEAD { heard - 2 * AHEAD } else { 0 }
+        }
+        let part: Vec<f32> = []
+        let from = p.watch[0].at
+        ring.with { mut r => if r.turn == n.turn { from = r.part(from, heard, mut part) } }
+        if part.is_empty() { continue }
+        p.watch[0].at = from + part.len() / 2
+        p.watch[0].ear.hear(part)
+        EngineMac.send(p.line, std.bytes.of_str(beat_of(p.watch[0].ear.signals())))
+    }
+}

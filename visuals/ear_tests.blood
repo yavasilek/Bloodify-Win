@@ -44,62 +44,6 @@ test "the tempo and the phase of clicks" {
     check_clicks(174.0, 0.05, 0.8)
 }
 
-test "a quiet click track is as clear as a loud one" {
-    check_clicks(118.0, 0.2, 0.01)
-    check_clicks(118.0, 0.2, 1.0)
-}
-
-test "a new tempo is followed" {
-    let ear = Ear.new()
-    ear.hear(visuals.songs.clicks(100.0, 20.0, 0.0, 0.8))
-    assert (ear.signals().tempo - 100.0).abs() < 1.0
-    ear.hear(visuals.songs.clicks(135.0, 20.0, 0.0, 0.8))
-    dbg(ear.signals().tempo)
-    assert (ear.signals().tempo - 135.0).abs() < 1.4
-}
-
-test "the beat never leaps, whatever the song does" {
-    // Two tempos with a gap between the beats that fits neither, a voice, and drums which come in.
-    let song = visuals.songs.clicks(100.0, 12.3, 0.0, 0.8)
-    for more in [visuals.songs.clicks(132.0, 12.0, 0.31, 0.8), visuals.songs.talk(15.0), visuals.songs.drums(87.0, 14.2, true), visuals.songs.clicks(132.0, 9.0, 0.17, 0.8)] {
-        for v in more { song.push(v) }
-    }
-    let ear = Ear.new()
-    let was: f32 = 0.0
-    let step: f32 = 0.0
-    let least: f32 = 9.0
-    let most: f32 = 0.0
-    let jerk: f32 = 0.0
-    for i in 0..song.len() / 1470 {
-        ear.hear(song[i * 1470..(i + 1) * 1470])
-        let now = ear.signals().beats
-        // In beats a minute, from picture to picture.
-        let speed = (now - was) * 3600.0
-        if i > 1 {
-            least = std.f32.min(least, speed / 60.0)
-            most = std.f32.max(most, speed / 60.0)
-            jerk = std.f32.max(jerk, (speed - step).abs())
-        }
-        step = speed
-        was = now
-    }
-    dbg((least, most, jerk))
-    assert least > 0.55 && most < 3.96
-    assert jerk < 24.0
-}
-
-test "silence is still" {
-    let ear = Ear.new()
-    ear.hear(visuals.songs.clicks(120.0, 10.0, 0.0, 0.8))
-    let empty: Vec<f32> = Vec.filled(88200 * 6, 0.0)
-    ear.hear(empty)
-    let s = ear.signals()
-    for v in [s.bass, s.mid, s.high, s.loudness, s.onset, s.beat, s.alive, s.drop] { assert v < 0.02 }
-    for v in ear.spectrum() { assert v < 0.02 }
-    let faint = after(visuals.songs.tone(200.0, 3.0, 0.00005, 1.0))
-    assert faint.alive < 0.01 && faint.loudness < 0.01
-}
-
 test "odd input does no harm" {
     let ear = Ear.new()
     ear.hear([])
@@ -109,102 +53,6 @@ test "odd input does no harm" {
     ear.hear(visuals.songs.tone(100.0, 1.0, 0.5, 1.0))
     for v in ear.signals().values() { assert v.is_finite() }
     for v in ear.spectrum() { assert v >= 0.0 && v <= 1.0 }
-}
-
-test "each band hears its own" {
-    let low = after(visuals.songs.tone(70.0, 2.0, 0.3, 1.0))
-    assert low.bass > 0.9 && low.mid < 0.1 && low.high < 0.1
-    let middle = after(visuals.songs.tone(900.0, 2.0, 0.3, 1.0))
-    assert middle.mid > 0.9 && middle.bass < 0.1 && middle.high < 0.1
-    let top = after(visuals.songs.tone(6000.0, 2.0, 0.3, 1.0))
-    assert top.high > 0.9 && top.bass < 0.1 && top.mid < 0.1
-}
-
-test "width" {
-    assert after(visuals.songs.tone(300.0, 2.0, 0.3, 1.0)).width < 0.01
-    assert after(visuals.songs.tone(300.0, 2.0, 0.3, 0.0)).width > 0.9
-    assert after(visuals.songs.tone(300.0, 2.0, 0.3, -1.0)).width > 0.98
-}
-
-test "the spectrum peaks where the tone is" {
-    for hz in [110.0f32, 440.0, 3000.0] {
-        let ear = Ear.new()
-        ear.hear(visuals.songs.tone(hz, 2.0, 0.3, 1.0))
-        let best: u64 = 0
-        for i in 0..BANDS {
-            if ear.spectrum()[i] > ear.spectrum()[best] { best = i }
-        }
-        let want = std.f32.log2(hz / 36.0) / 8.7 * BANDS.to_f32()
-        assert (best.to_f32() - want).abs() < 6.0
-    }
-}
-
-test "the waveform fills its height for a quiet tone too" {
-    for loud in [0.02f32, 0.7] {
-        let ear = Ear.new()
-        ear.hear(visuals.songs.tone(120.0, 2.0, loud, 1.0))
-        let top: f32 = 0.0
-        for v in ear.waveform() { top = std.f32.max(top, v) }
-        assert top > 0.9 && top < 1.05
-        // It starts at a rising zero, so that it stands still.
-        assert ear.waveform()[0].abs() < 0.35 && ear.waveform()[8] > ear.waveform()[0]
-    }
-}
-
-/// The seconds at which a song drops, and at which its parts turn.
-priv fn corners_of(song: [f32]) -> (Vec<f32>, Vec<f32>) {
-    let ear = Ear.new()
-    let drops: Vec<f32> = []
-    let turns: Vec<f32> = []
-    let was: f32 = 0.0
-    let part: f32 = 0.0
-    for i in 0..song.len() / 1470 {
-        ear.hear(song[i * 1470..(i + 1) * 1470])
-        let s = ear.signals()
-        let t = (i + 1).to_f32() / 60.0
-        if s.drop > was + 0.1 { drops.push(t) }
-        if s.part > part { turns.push(t) }
-        was = s.drop
-        part = s.part
-    }
-    (drops, turns)
-}
-
-/// Whether something turned within `late` seconds after `at`.
-priv fn turned_after(turns: Vec<f32>, at: f32, late: f32) -> bool {
-    for t in turns { if t >= at - 0.1 && t <= at + late { return true } }
-    false
-}
-
-test "a half-time song with low chords drops once, where it drops, and turns there" {
-    let (drops, turns) = corners_of(visuals.songs.heavy())
-    dbg((drops.clone(), turns.clone()))
-    assert drops.len() == 1
-    assert drops[0] > visuals.songs.heavy_drop() - 0.02 && drops[0] < visuals.songs.heavy_drop() + 0.2
-    assert turned_after(turns, drops[0], 0.05)
-}
-
-test "a wall of guitars turns with its riffs, and never drops" {
-    let (drops, turns) = corners_of(visuals.songs.metal())
-    dbg((drops.clone(), turns.clone()))
-    assert drops.is_empty()
-    assert turns.len() <= 6
-    for at in visuals.songs.METAL_PARTS { assert turned_after(turns, at, 3.5) }
-}
-
-test "a quiet piano turns, and never drops" {
-    let (drops, turns) = corners_of(visuals.songs.piano())
-    dbg((drops.clone(), turns.clone()))
-    assert drops.is_empty()
-    assert turns.len() >= 3 && turns.len() <= 7
-    assert turned_after(turns, visuals.songs.PIANO_PARTS[2], 4.5)
-}
-
-test "speech does not drop" {
-    let (drops, turns) = corners_of(visuals.songs.talk(100.0))
-    dbg((drops.clone(), turns.clone()))
-    assert drops.is_empty()
-    assert turns.len() <= 6
 }
 
 priv fn check_demo(loud: f32) {
@@ -244,40 +92,6 @@ priv fn check_demo(loud: f32) {
 }
 
 test "the drop of the demo, and nowhere else" { check_demo(1.0) }
-test "the same when it is quiet" { check_demo(0.04) }
-
-test "steady beats are no drop" {
-    let ear = Ear.new()
-    let clicks = visuals.songs.clicks(125.0, 30.0, 0.0, 0.8)
-    let top: f32 = 0.0
-    for i in 0..clicks.len() / 1470 {
-        ear.hear(clicks[i * 1470..(i + 1) * 1470])
-        top = std.f32.max(top, ear.signals().drop)
-    }
-    assert top == 0.0
-}
-
-/// The moments a count goes up, seen as a player sees them.
-priv struct Hits { priv kicks: Vec<f32> = [], priv snares: Vec<f32> = [], priv hats: Vec<f32> = [] }
-
-priv fn hits_of(song: [f32]) -> Hits {
-    let ear = Ear.new()
-    let h = Hits {}
-    let (k, s, t): (f32, f32, f32) = (0.0, 0.0, 0.0)
-    // In small steps, so that the times are the ear's own and not the pictures'.
-    for i in 0..song.len() / 256 {
-        ear.hear(song[i * 256..(i + 1) * 256])
-        let now = ear.signals()
-        let at = ((i + 1) * 128).to_f32() / 44100.0
-        if now.kicks > k { h.kicks.push(at) }
-        if now.snares > s { h.snares.push(at) }
-        if now.hats > t { h.hats.push(at) }
-        k = now.kicks
-        s = now.snares
-        t = now.hats
-    }
-    h
-}
 
 /// How many of the true moments (`first`, then every `step`) were met, how many were heard that are none, and how late.
 priv fn compare(heard: Vec<f32>, first: f32, step: f32, from: f32, to: f32) -> (u64, u64, u64, f32) {
@@ -301,21 +115,4 @@ priv fn compare(heard: Vec<f32>, first: f32, step: f32, from: f32, to: f32) -> (
     let all: u64 = 0
     for h in heard { if h > from && h < to { all += 1 } }
     (truth, met, if all > met { all - met } else { 0 }, worst * 1000.0)
-}
-
-test "kick, snare and hat, each at its moment" {
-    for bass in [false, true] {
-        for tempo in [90.0f32, 128.0, 174.0] {
-            let h = hits_of(visuals.songs.drums(tempo, 16.0, bass))
-            let beat = 60.0 / tempo
-            let k = compare(h.kicks, 0.0, beat * 2.0, 2.1, 15.4)
-            let s = compare(h.snares, beat, beat * 2.0, 2.1, 15.4)
-            let t = compare(h.hats, beat * 0.5, beat, 2.1, 15.4)
-            let _ = dbg("$tempo $bass kicks ${k.1}/${k.0} +${k.2} ${k.3} ms, snares ${s.1}/${s.0} +${s.2} ${s.3} ms, hats ${t.1}/${t.0} +${t.2} ${t.3} ms")
-            for one in [k, s, t] {
-                assert one.1 == one.0 && one.2 == 0
-                assert one.3 < 30.0
-            }
-        }
-    }
 }

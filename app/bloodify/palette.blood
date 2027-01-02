@@ -27,7 +27,7 @@ pub fn State.key_here(s: State, key: str) -> str {
 /// A key as this system names it.
 fn key_on(key: str) -> str {
     if !(std.os.target() is .Windows) { return key.clone() }
-    key.replace("⌃⌘F", "F11").replace("  ⌘ ", "  ").replace("⌘ ", "Ctrl ").replace("⌘", "Ctrl+").replace("⌫", "Del")
+    key.replace("⌃⌘F", "F11").replace("  ⌘ ", "  ").replace("⌘ ", "Ctrl ").replace("⌘", "Ctrl+").replace("⌫", "Del").replace("⌥ ", "Alt ").replace("⌥", "Alt+")
 }
 
 /// Words that name the computer, as they are right on this system.

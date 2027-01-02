@@ -46,6 +46,13 @@ impl Lib {
         let a = mk(&mut l, "Mine", "fakeuser", vec![song(1), song(6), song(1), "spotify:local:Some+One:The+Album:A+Song:200".into(), song(8), song(1), song(9)]); l.lists.insert(mine(), a);
         let a = mk(&mut l, "Big", "fakeuser", (0..10_000).map(many).collect()); l.lists.insert(big(), a);
         let r = vec!["spotify:playlist:37i9dQZF1DXbIbVYph0Zr5".to_string(), "spotify:start-group:abc:My%20Folder".into(), "spotify:playlist:37i9dQZF1DXbIbVYph0Zr6".into(), "spotify:end-group:abc".into(), format!("spotify:playlist:{}", mine()), format!("spotify:playlist:{}", big())];
+        let mut r = r;
+        // FAKE_MANY: seventy more playlists.
+        if flag("FAKE_MANY") > 0 { for k in 0..70u32 {
+            let id = b62(&{ let mut g = vec![0x44u8; 12]; g.extend(k.to_be_bytes()); g });
+            let a = mk(&mut l, &format!("List {k}"), if k % 2 == 0 { "fakeuser" } else { "spotify" }, (k * 130..k * 130 + 130).map(many).collect());
+            l.lists.insert(id.clone(), a); r.push(format!("spotify:playlist:{id}"));
+        } }
         for u in r { let id = l.mark(); l.root.rows.push(Row { uri: u, id, ts: 1, by: String::new(), public: false }) }
         l.root.n = 1;
         l.sets.insert("collection".into(), vec![(song(1), 1700000001), (format!("spotify:album:{}", b62(&gid(100))), 1700000003), (song(9), 1700000002), (song(8), 1700000008)]);

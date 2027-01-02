@@ -25,7 +25,11 @@ pub const LINE_ROW: f32 = 60.0
 pub const LINE_TOP: f32 = 188.0
 
 /// The page as blocks from top to bottom: its head, the column titles, the songs, the shelves, some air.
-pub struct Page { pub hero: f32 = 0.0, pub head: f32 = 0.0, pub rows: u64 = 0, pub shelves: Vec<f32> = [], pub end: f32 = 48.0 }
+pub struct Page { pub hero: f32 = 0.0, pub head: f32 = 0.0, pub rows: u64 = 0,
+    /// The rows that begin a disc, where there are several.
+    pub discs: Vec<u64> = [], pub shelves: Vec<f32> = [], pub end: f32 = 48.0 }
+/// Over the first song of each disc stands which one it is.
+pub const DISC_H: f32 = 52.0
 
 /// Which blocks show: `first..end`, and how far the first one's top lies below the page's.
 @derive(Copy)
@@ -34,17 +38,33 @@ pub struct Span { pub first: u64, pub end: u64, pub top: f32 }
 pub fn Page.blocks(p: Page) -> u64 { 3 + p.rows + p.shelves.len() }
 
 pub fn Page.height(p: Page) -> f32 {
-    let h = p.hero + p.head + p.rows.to_f32() * ROW + p.end
+    let h = p.top_of_row(p.rows) + p.end
     for s in p.shelves { h += s }
     h
 }
 
-pub fn Page.top_of_row(p: Page, i: u64) -> f32 { p.hero + p.head + i.to_f32() * ROW }
+pub fn Page.top_of_row(p: Page, i: u64) -> f32 {
+    let y = p.hero + p.head + i.to_f32() * ROW
+    for d in p.discs { if d <= i { y += DISC_H } }
+    y
+}
+
+/// The row at `y` of the page.
+pub fn Page.row_under(p: Page, y: f32) -> Option<u64> {
+    let z = y - p.hero - p.head
+    if z < 0.0 { return .None }
+    if p.discs.is_empty() { return if z / ROW < p.rows.to_f32() { .Some((z / ROW).to_u64()) } else { .None } }
+    for i in 0..p.rows {
+        let top = p.top_of_row(i)
+        if y >= top && y < top + ROW { return .Some(i) }
+    }
+    .None
+}
 
 priv fn Page.size(p: Page, block: u64) -> f32 {
     if block == 0 { return p.hero }
     if block == 1 { return p.head }
-    if block < 2 + p.rows { return ROW }
+    if block < 2 + p.rows { return if p.discs.contains(block - 2) { ROW + DISC_H } else { ROW } }
     let k = block - 2 - p.rows
     if k < p.shelves.len() { p.shelves[k] } else { p.end }
 }
@@ -52,8 +72,8 @@ priv fn Page.size(p: Page, block: u64) -> f32 {
 pub fn Page.span(p: Page, off: f32, view: f32) -> Span {
     let i: u64 = 0
     let y: f32 = 0.0 - off
-    // Past the head the rows are all alike.
-    if off > p.hero + p.head && p.rows > 0 {
+    // Past the head the rows are all alike, unless discs part them.
+    if off > p.hero + p.head && p.rows > 0 && p.discs.is_empty() {
         let k = std.num.min(((off - p.hero - p.head) / ROW).to_u64(), p.rows)
         i = 2 + k
         y = p.top_of_row(k) - off
@@ -87,9 +107,18 @@ pub fn shelf_height(w: f32, n: u64, all: bool) -> f32 {
 pub fn State.side_w(s: State) -> f32 { if s.side_small || s.w - s.side_wide < PAGE_LEAST { SIDE_SMALL } else { s.side_wide } }
 /// A window as narrow as a pane beside something else: one thing at a time, and the player's most needed buttons.
 pub fn State.slim(s: State) -> bool { s.w < 860.0 }
-/// In a narrow window the queue and the lyrics take the page's place.
-pub fn State.right_alone(s: State) -> bool { s.slim() && (s.right is .Queue | .Lyrics) }
+/// Where there is no room beside the page the queue, the lyrics and the song's panel take its place; the panel is open from the
+/// start, so only when it was asked for there.
+pub fn State.right_alone(s: State) -> bool {
+    (s.slim() || s.w - s.side_w() - s.right_wide < PAGE_LEAST) && match s.right {
+        .Queue | .Lyrics => true
+        .Now => s.now_alone && s.play.song is .Some(_)
+        .None => false
+    }
+}
 pub fn State.right_w(s: State) -> f32 { if s.right_alone() { s.w - s.side_w() } else if (s.right is .None) || (s.right is .Now) && (s.play.song is .None) || s.w - s.side_w() - s.right_wide < PAGE_LEAST { 0.0 } else { s.right_wide } }
+/// What shows of it.
+pub fn State.right_shows(s: State) -> Right { if s.right_w() > 0.0 { s.right } else { .None } }
 pub fn State.main_w(s: State) -> f32 { s.w - s.side_w() - s.right_w() }
 
 /// How the library's things stand: so many beside each other, each so wide and so high.
@@ -209,6 +238,21 @@ pub fn State.row_at(s: State, i: u64) -> Option<u64> {
     if i < s.order.len() { .Some(s.order[i].to_u64()) } else { .None }
 }
 
+/// The rows of an album that begin a disc; none while it has only one, or shows in another order.
+pub fn State.discs(s: State) -> Vec<u64> {
+    let out: Vec<u64> = []
+    if !(s.place is .List(u) && sort_of(u) is .Album) || !s.filter.is_empty() || !s.order.is_empty() { return out }
+    let .Some(l) = s.open_list() else { return out }
+    let was: u32 = 0
+    for i in 0..l.rows.len() {
+        let d = s.lib.songs.get(l.rows[i].song).disc
+        if d == 0 || d == was { continue }
+        out.push(i)
+        was = d
+    }
+    if out.len() < 2 { [] } else { out }
+}
+
 /// How the open list is sorted.
 pub fn State.sorted(s: State) -> Option<Sorted> { if s.place is .List(u) { s.sorts.get_cloned(u) } else { .None } }
 
@@ -233,14 +277,14 @@ pub fn State.page(s: State) -> Page {
             let n = if s.open_shelf() is .Some(x) { x.cards.len() } else { 0 }
             Page { hero: PAGE_TOP + 96.0, shelves: [size + 74.0 for _ in 0..(n + k - 1) / k] }
         }
-        .Settings => Page { hero: 1543.0 + (if std.os.target() is .Windows { 138.0 } else { 0.0 }) + s.folders.len().to_f32() * 40.0 }
+        .Settings => Page { hero: 1612.0 + s.folders.len().to_f32() * 40.0 + (if std.os.target() is .Windows { 207.0 } else { 0.0 }) }
         .List(_) => {
             let shelves: Vec<f32> = []
             if s.sees_more() { shelves.push(SEE_H) }
             if s.sees_liked() { shelves.push(LIKED_H) }
             if s.open_list() is .Some(l) { for x in l.shelves { shelves.push(shelf_height(w, x.cards.len(), false)) } }
             if s.sees_life() { shelves.push(LIFE_H) }
-            Page { hero: s.hero_h(), head: if s.open_list() is .None { 0.0 } else if s.on_artist() { POPULAR_H } else { HEAD }, rows: s.row_count(), shelves }
+            Page { hero: s.hero_h(), head: if s.open_list() is .None { 0.0 } else if s.on_artist() { POPULAR_H } else { HEAD }, rows: s.row_count(), discs: s.discs(), shelves }
         }
     }
 }
@@ -291,9 +335,10 @@ pub fn State.spot_at(s: State, x: f32, y: f32) -> Spot {
         return .Nothing
     }
     if y < s.over_h() { return .Nothing }
-    let z = y + s.off() - s.page().top_of_row(0)
-    if z >= 0.0 && z / ROW < s.row_count().to_f32() { .Row((z / ROW).to_u64()) } else { .Nothing }
+    if s.page().row_under(y + s.off()) is .Some(i) { .Row(i) } else { .Nothing }
 }
+
+pub fn State.row_under(s: State, x: f32, y: f32) -> Option<u64> { if s.spot_at(x, y) is .Row(i) { .Some(i) } else { .None } }
 
 /// Where things dragged to `x`, `y` would land.
 pub fn State.target(s: State, d: Drag) -> Target {

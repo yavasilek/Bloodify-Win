@@ -48,7 +48,7 @@ pub fn Keeper.turn(mut l: Keeper, s: State, dir: str, chores: std.sync.Channel<C
     if s.playing != 0 && (s.play.on || s.stirs != l.placed) && t - l.placed_at > 5_000_000_000 && s.song_now() is .Some(x) {
         l.placed_at = t
         l.placed = s.stirs
-        let _ = chores.try_send(.Files(.Keep { path: "$dir/place.json", text: std.json.encode(Standing { uri: x.uri.clone(), at_ms: s.play.at_ms, place_in: if s.queue.now is .Some(e) { e.place } else { 0 }, from: s.queue.from.clone(), volume: s.volume.to_f64() }) }))
+        let _ = chores.try_send(.Files(.Keep { path: "$dir/place.json", text: std.json.encode(Standing { uri: x.uri.clone(), at_ms: s.play.at_ms, place_in: if s.queue.now is .Some(e) { e.place } else { 0 }, from: s.queue.from.clone(), slider: s.volume.to_f64() }) }))
     }
     if !l.is_quiet(t) { return }
     // Another queue is written down soon: a place in it means nothing without it.
@@ -72,8 +72,10 @@ pub struct Hands {
     pub nth: u64 = 0
     /// The song made ready ahead, and how the connection was then.
     priv hope: (Option<(str, u64)>, bool, bool)
+    priv ahead: (Vec<str>, bool, bool)
+    priv even: bool
 }
-pub fn Hands.new() -> Hands { Hands { hope: (.None, false, false) } }
+pub fn Hands.new() -> Hands { Hands { hope: (.None, false, false), ahead: ([], false, false), even: true } }
 
 pub fn Hands.pass(mut h: Hands, mut s: State, library: std.sync.Channel<ToLibrary>, deck: std.sync.Channel<ToPlayer>, chores: std.sync.Channel<Chore>) {
     let asks = std.mem.replace(mut s.asks, [])
@@ -85,6 +87,10 @@ pub fn Hands.pass(mut h: Hands, mut s: State, library: std.sync.Channel<ToLibrar
             x => { let _ = library.try_send(.Ask(x)) }
         }
     }
+    if s.even != h.even {
+        h.even = s.even
+        let _ = deck.try_send(.Even(s.even))
+    }
     let orders = std.mem.replace(mut s.orders, [])
     for o in move orders {
         h.nth += 1
@@ -95,6 +101,11 @@ pub fn Hands.pass(mut h: Hands, mut s: State, library: std.sync.Channel<ToLibrar
     if hope != h.hope {
         h.hope = hope.clone()
         if hope.0 is .Some((uri, ms)) { let _ = deck.try_send(.Prime { uri: uri.clone(), ms }) }
+    }
+    let ahead = (s.further.clone(), hope.1, hope.2)
+    if ahead != h.ahead {
+        h.ahead = ahead.clone()
+        let _ = deck.try_send(.Ahead(ahead.0))
     }
     if !s.warm.is_empty() {
         if !s.warm.starts_with("file:") { let _ = deck.try_send(.Warm(s.warm.clone())) }

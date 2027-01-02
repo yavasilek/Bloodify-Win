@@ -285,5 +285,5 @@ pub fn restore_kept(mut s: bloodify.State, text: str) {
     // `restore` only adds: what is sorted no more and sliders that were put back have to go first.
     s.sorts = Map.new()
     s.looks.set = Map.new()
-    s.restore(bloodify.Saved { taper: 1, volume: s.volume.to_f64(), eq, eq_on: s.eq_on, preset: s.preset, shuffle: s.queue.shuffle, repeat: match s.queue.repeat { .Off => 0, .All => 1, .One => 2 }, folders, context: [], now: "", mine: [], songs: [], ..k })
+    s.restore(bloodify.Saved { taper: 2, volume: s.volume.to_f64(), eq, eq_on: s.eq_on, preset: s.preset, shuffle: s.queue.shuffle, repeat: match s.queue.repeat { .Off => 0, .All => 1, .One => 2 }, folders, context: [], now: "", mine: [], songs: [], ..k })
 }

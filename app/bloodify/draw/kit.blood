@@ -93,7 +93,7 @@ fn heart(mut v: ui.View<Msg>, look: Look, s: State, key: str, on: bool, box: f32
         sign(mut v, look, "i", if on { "heart" } else { "hollow" }, box, size, if on { if hot { BRIGHT } else { BLOOD } } else if hot { TEXT } else { DIM }, true)
         v.decorative()
     }
-    tip(mut v, label, hot)
+    tip(mut v, s.way(), label, hot)
 }
 
 /// A button with the plus in a ring.
@@ -104,7 +104,7 @@ fn plus(mut v: ui.View<Msg>, look: Look, s: State, key: str, label: str, box: f3
         sign(mut v, look, "i", "plus", box, size, if hot { TEXT } else { DIM }, true)
         v.decorative()
     }
-    tip(mut v, label, hot)
+    tip(mut v, s.way(), label, hot)
 }
 
 /// Many numbers in one, for `memo`: a part of the window whose stamp is the same as in the frame before is not drawn anew.
@@ -149,10 +149,14 @@ fn word(mut v: ui.View<Msg>, key: str, text: str, st: ui.Style) {
 }
 fn wide(mut v: ui.View<Msg>, text: str, st: ui.Style) -> f32 { std.f32.ceil(v.measure_text(text, st.font)) + 2.0 }
 
-/// What a sign needs to know of the window: whether the page rolls, and how many of the screen's pixels a point is.
+/// What a sign needs to know of the window: whether the page rolls, and how many of the screen's pixels a point is. For the
+/// wheel also where the library and the page end, and how far down they go: nowhere while something lies over them.
 @derive(Copy)
-struct Way { still: bool, k: f32 }
-fn State.way(s: State) -> Way { Way { still: s.rolling, k: s.scale * s.zoom } }
+struct Way { still: bool, k: f32, side: f32 = 0.0, page: f32 = 0.0, low: f32 = 0.0 }
+fn State.way(s: State) -> Way {
+    let under = s.stage || s.solo.open || s.side_menu || s.menu is .Some(_) || s.adder is .Some(_) || s.palette is .Some(_) || s.dialog is .Some(_) || s.halt is .Some(_)
+    Way { still: s.rolling, k: s.scale * s.zoom, side: s.side_w(), page: s.w - s.right_w(), low: if under { 0.0 } else { s.main_h() } }
+}
 /// The nearest length that is a whole number of pixels. A sign is drawn once for its size; stretched by a part of a pixel
 /// it would be blurred.
 fn Way.snap(w: Way, x: f32) -> f32 { if w.k > 0.0 { std.f32.round(x * w.k) / w.k } else { x } }
@@ -164,7 +168,7 @@ fn fluent(name: str) -> Option<str> {
         "heart.fill" => "\u{EB52}", "heart" => "\u{EB51}", "heart.slash" => "\u{EA92}",
         "shuffle" => "\u{E8B1}", "repeat" => "\u{E8EE}", "repeat.1" => "\u{E8ED}", "forward.fill" => "\u{E893}", "backward.fill" => "\u{E892}",
         "speaker.slash.fill" => "\u{E74F}", "speaker.wave.1.fill" => "\u{E993}", "speaker.wave.2.fill" => "\u{E995}",
-        "music.note" => "\u{EC4F}", "music.note.list" => "\u{E90B}", "music.note.house.fill" => "\u{E977}", "square.stack" => "\u{E93C}",
+        "music.note" => "\u{EC4F}", "music.note.list" => "\u{E90B}", "music.note.house.fill" => "\u{E977}", "square.stack" | "opticaldisc" => "\u{E93C}",
         "slider.vertical.3" | "slider.horizontal.3" => "\u{E9E9}", "waveform" | "sparkles.tv" => "\u{E9D9}", "play.square" => "\u{E90B}", "quote.bubble" => "\u{E8BD}",
         "clock.arrow.circlepath" => "\u{E81C}", "folder.fill" => "\u{E8D5}", "folder.badge.plus" => "\u{E8F4}",
         "plus.circle" | "text.badge.plus" => "\u{ECC8}", "plus.magnifyingglass" => "\u{E8A3}", "minus.magnifyingglass" => "\u{E71F}",
@@ -213,11 +217,20 @@ fn icon(mut v: ui.View<Msg>, way: Way, key: str, name: str, label: str, box: f32
         symbol(mut v, way, "i", name, box, size, 2, ink(if !hot { rgb } else if rgb == BLOOD { BRIGHT } else { TEXT }))
         v.decorative()
     }
-    tip(mut v, label, hot)
+    tip(mut v, way, label, hot)
 }
 
 /// Has the node just closed say its name when the pointer rests on it. `hot` spares the messages once that is known.
-fn tip(mut v: ui.View<Msg>, label: str, hot: bool) { v.on_input { move e => tip_of(e, label, hot) } }
+/// Who asks where the pointer is gets the wheel too, so it is handed on to the list the button lies on.
+fn tip(mut v: ui.View<Msg>, way: Way, label: str, hot: bool) {
+    v.on_input { move e =>
+        let x = e.rect.x + e.x
+        match e.kind {
+            .Wheel { dy, .. } if x < way.page && e.rect.y + e.y < way.low => .Send(if x < way.side { .SideScroll(dy) } else { .Scroll(dy) })
+            _ => tip_of(e, label, hot)
+        }
+    }
+}
 fn tip_of(e: ui.InputEvent, label: str, hot: bool) -> ui.Reply<Msg> {
     match e.kind {
         .Move => if hot { .Pass } else { .Send(.TipOver { label: label.clone(), x: e.rect.x + e.rect.w * 0.5, top: e.rect.y, bottom: e.rect.y + e.rect.h }) }
@@ -287,7 +300,7 @@ fn cover(mut v: ui.View<Msg>, look: Look, key: str, url: str, name: str, size: f
         }
         return
     }
-    let c = look.covers.get(url, size > 64.0)
+    let c = if size > 260.0 { look.covers.get_large(url, size) } else { look.covers.get(url, size > 64.0) }
     let st = v.style(ui.Style { radius, clip_children: true, bg: .Some(ink(0x1d1617)) })
     v.stack(key, ui.Box { w: px(size), h: px(size), style: st }) { v =>
         v.decorative()

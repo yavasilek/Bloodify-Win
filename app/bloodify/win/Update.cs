@@ -14,7 +14,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 
 internal static class Update {
-    internal const string Installed = "0.2.4-win.2";
+    internal const string Installed = "0.3.0-win.1";
     internal const string Feed = "https://api.github.com/repos/yavasilek/Bloodify-Win/releases?per_page=100";
     internal const string Downloads = "https://github.com/yavasilek/Bloodify-Win/releases/download/";
     const int MB = 1024 * 1024;

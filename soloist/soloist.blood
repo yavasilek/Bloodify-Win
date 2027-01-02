@@ -12,6 +12,8 @@ pub struct Config {
     pub volume: u64 = 60
     /// It then plays at full level always and only says what the volume should be: for someone who takes its sound over.
     pub passthrough: bool = false
+    /// It makes every song as loud as the others.
+    pub even: bool = true
     /// After so long without a sound it is ended; the next `play` starts it again.
     pub rest_after_ms: u64 = 300_000
     /// Where the key lies. Only a test changes these two.
@@ -108,6 +110,8 @@ pub struct Soloist {
 priv const SECOND: u64 = 1_000_000_000
 
 pub fn Soloist.new(move config: Config) -> Soloist { Soloist { config } }
+/// From the next start on.
+pub fn Soloist.even(mut s: Soloist, on: bool) { s.config.even = on }
 pub fn Soloist.state(s: Soloist) -> State { s.state.clone() }
 pub fn Soloist.now(s: Soloist) -> Now { s.now.clone() }
 /// Its id among Spotify's devices, "" until it is known.
@@ -267,6 +271,7 @@ priv fn launch_it(mut s: Soloist, key: str) needs { World } fails { Trouble } {
     let args = [
         program, "--device-name", s.config.name.clone(), "--data-dir", data, "--cache-dir", s.config.cache.clone(), "--cache-size", "500",
         "--ws", "127.0.0.1:0", "--initial-volume", "${std.num.min(s.config.volume, 100)}", "--integrator-name", "bloodify", "--verbose",
+        "--volume-normalization", if s.config.even { "normal" } else { "off" },
     ]
     let words = [a.clone() for a in args]
     if s.config.passthrough { words.push("--volume-passthrough") }
@@ -355,7 +360,8 @@ priv fn read_lines(mut s: Soloist) needs { World } {
         s.said = s.said[end + 1..].clone()
         if s.debug && known(line) is .Some(w) { log(s, "soloist: $w") }
         if after(line, "device_id=") is .Some(id) { s.device = id }
-        if line.contains("restoring session") { s.patience = std.sys.Clock.now() + 20 * SECOND }
+        // It says so only when it has a pairing. On a slow network that takes long to come back, and must not be asked for again.
+        if line.contains("restoring session") { s.patience = std.sys.Clock.now() + 60 * SECOND }
         if after(line, "logged in as ") is .Some(name) {
             s.account = name
             s.doubt = false

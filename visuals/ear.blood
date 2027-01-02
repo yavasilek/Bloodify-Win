@@ -204,7 +204,7 @@ priv fn Ear.look(mut ear: Ear) {
             peak = std.f32.max(peak, std.f32.max(l.abs(), r.abs()))
         }
     }
-    ear.fft.run(mut ear.re, mut ear.im)
+    ear.fft.run(mut ear.re[0..WINDOW], mut ear.im[0..WINDOW])
     let scale: f32 = 1.0 / (WINDOW.to_f32() * WINDOW.to_f32() * 0.0625 * 2.0)
     for k in 1..WINDOW / 2 {
         let a = ear.re[k]
@@ -450,13 +450,14 @@ pub fn Ear.heard(ear: Ear) -> u64 { ear.heard }
 /// The floats a visual reads beside its uniforms, in the order the shaders expect: the spectrum, the waveform, then
 /// the spectrum of the last three seconds, newest row first.
 pub fn Ear.pack(ear: Ear, mut out: Vec<f32>) {
-    out.clear()
-    for v in ear.spectrum { out.push(v) }
-    for v in ear.wave { out.push(v) }
+    if out.len() != PACKED { out = Vec.filled(PACKED, 0.0) }
+    std.slice.copy_from(mut out[0..BANDS], ear.spectrum[0..BANDS])
+    std.slice.copy_from(mut out[BANDS..BANDS + POINTS * 2], ear.wave[0..POINTS * 2])
     let newest = if ear.looks == 0 { 0u64 } else { (ear.looks - 1) / PAST_LOOKS }
     for r in 0..PAST_ROWS {
         let row = (newest + PAST_ROWS - r) % PAST_ROWS
-        for i in 0..PAST_BANDS { out.push(ear.past[row * PAST_BANDS + i]) }
+        let at = BANDS + POINTS * 2 + r * PAST_BANDS
+        std.slice.copy_from(mut out[at..at + PAST_BANDS], ear.past[row * PAST_BANDS..(row + 1) * PAST_BANDS])
     }
 }
 

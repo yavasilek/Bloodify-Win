@@ -66,6 +66,8 @@ pub struct Song {
     priv marks: Vec<u64>
     /// Whether anybody has read from it yet.
     priv begun: bool
+    /// All of it is wanted on the disk before it is read.
+    pub all: bool
     priv fill: Option<Load>
     priv fill_bytes: Vec<u8>
     priv fill_next: u64
@@ -104,7 +106,7 @@ pub fn Session.song(mut s: Session, uri: Uri, quality: Quality = .High) -> Song 
         track: o.track.clone(), kbits, gain: Gain { track_db: 0.0, track_peak: 1.0, album_db: 0.0, album_peak: 1.0 },
         file: o.file.id, cipher: AudioCipher.new([0; 16]), addresses: [a.clone() for a in o.addresses if still_good(a, now)],
         size: 0, pieces: [], tidy_at: 0, have: [], loads: [], skip: 0, at: 0, ahead: READ_AHEAD, failures: 0, calm_until: 0, broken: .None,
-        disk: 0, marks: [], begun: false, fill: .None, fill_bytes: [], fill_next: 0, fill_failures: 0,
+        disk: 0, marks: [], begun: false, all: false, fill: .None, fill_bytes: [], fill_next: 0, fill_failures: 0,
     }
     try {
         disk_find(mut song)
@@ -542,7 +544,7 @@ pub fn Song.byte_at(g: Song, ms: u64) -> u64 {
 pub fn Song.read_ahead(mut g: Song, bytes: u64) { g.ahead = bytes }
 
 /// Has the rest of the song fetched to the disk, bit by bit and only while nobody else asks Spotify for anything: all of
-/// it once it is read, before that its first megabyte. Never waits. Answers in how many milliseconds it wants to be called
+/// it once it is read or `all` is set, before that its first megabyte. Never waits. Answers in how many milliseconds it wants to be called
 /// again, 0 for never: there is nothing left to do, or no disk.
 pub fn Song.tend(mut g: Song) -> u64 needs { Web, Disk, Journal, std.sys.Clock } {
     // Also of the reader's loads: while it is paused nobody else does.
