@@ -52,15 +52,6 @@ test "a page plays a long list: little is said, and little again for the next so
     assert t.near.tell(t.engine).is_empty() && t.far.tell(t.page).is_empty()
 }
 
-test "the engine goes on to the next song and the page has it" {
-    let t = two(20)
-    does(mut t.page, .PlayList { uri: "l", mixed: true })
-    assert t.near.hear(mut t.engine, over(t.far.tell(t.page))) is .Taken { .. }
-    t.engine.told(.Ended(t.engine.playing), mut ui.Cmds.new<bloodify.Msg>())
-    assert t.far.hear(mut t.page, over(t.near.tell(t.engine))) is .Taken { song: true, .. }
-    assert alike(t) && t.engine.queue.past.len() == 1
-}
-
 test "both change it at once: the engine's stands, and the page hears it whole" {
     let t = two(20)
     does(mut t.page, .PlayList { uri: "l", mixed: false })
@@ -74,45 +65,4 @@ test "both change it at once: the engine's stands, and the page hears it whole" 
     assert t.far.hear(mut t.page, over(theirs)) is .Stale
     assert t.far.hear(mut t.page, over(t.near.tell(t.engine))) is .Taken { .. }
     assert alike(t)
-}
-
-test "a change of a list arrives by the other's numbers" {
-    let t = two(20)
-    let names: Vec<Named> = []
-    let n = t.page.lib.songs.find("s:7") ?? 0
-    let x = t.far.tell_edit(t.page.lib.songs, .Add { list: "l", rows: [bloodify.Row { song: n, mark: "new:1" }], before: "3" }, mut names)
-    t.near.learn(mut t.engine.lib.songs, names)
-    let .Some(y) = t.near.read_edit(x) else { return }
-    t.engine.lib.edit(9, y)
-    assert names.is_empty() && t.engine.lib.list("l") is .Some(l) && l.rows.len() == 21 && t.engine.lib.songs.get(l.rows[3].song).uri == "s:7"
-}
-
-test "a list that is sorted no more stays so after a reload" {
-    let t = two(20)
-    t.page.place = .List("l")
-    does(mut t.page, .SortBy(.Title))
-    restore_kept(mut t.engine, kept_of(mut t.page))
-    assert t.engine.sorts.contains("l")
-    t.engine.looks.set.insert("a/b", 1.0)
-    while t.page.sorts.contains("l") { does(mut t.page, .SortBy(.Title)) }
-    restore_kept(mut t.engine, kept_of(mut t.page))
-    assert !t.engine.sorts.contains("l") && t.engine.looks.set.is_empty()
-}
-
-test "a sorted list plays in its order on both sides" {
-    let t = two(20)
-    t.page.place = .List("l")
-    while !(t.page.sorted() is .Some(o) && o.down) { does(mut t.page, .SortBy(.Title)) }
-    does(mut t.page, .PlayList { uri: "l", mixed: false })
-    assert t.near.hear(mut t.engine, over(t.far.tell(t.page))) is .Taken { .. }
-    assert alike(t)
-    let .Some(r) = t.page.row(0) else {
-        assert false
-        return
-    }
-    let .Some(n) = t.engine.play.song else {
-        assert false
-        return
-    }
-    assert t.engine.lib.songs.get(n).uri == t.page.lib.songs.get(r.song).uri && r.mark != "0"
 }

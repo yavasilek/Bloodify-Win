@@ -3,7 +3,7 @@
 namespace bloodify.wire
 
 /// Goes up with every change of what is packed here, also of `bloodify.News` and `bloodify.Ask`.
-pub const VERSION: u32 = 4
+pub const VERSION: u32 = 6
 /// The largest message: a list of 30,000 songs is about 7 MB.
 pub const MOST: u64 = 64_000_000
 

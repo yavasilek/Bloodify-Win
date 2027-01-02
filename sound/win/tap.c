@@ -38,6 +38,10 @@ struct sm_tap {
     IAudioCaptureClient *capture;
     bool hushed; // every sound of the process is at -80 dB
     bool stray;  // something came that is louder: a new place in the mixer, or somebody moved the volume
+    // Its places in the mixer that were made quiet. A process that is gone can't be looked up any more, but Windows keeps its
+    // volume for the next time: through these it is still put back.
+    ISimpleAudioVolume *quiet[16];
+    int quiets;
     float *ring;
     _Atomic uint64_t opened;
     _Atomic int32_t error;
@@ -102,7 +106,13 @@ static bool is_in(const Family *f, DWORD pid) {
     return false;
 }
 
-// Sets the volume of all that the process has on any output. Answers whether there is something, and all of it is so now.
+static void forget_quiet(struct sm_tap *t) {
+    for (int i = 0; i < t->quiets; i++) LET_GO(t->quiet[i]);
+    t->quiets = 0;
+}
+
+// Sets the volume of all that the process has on any output, and keeps hold of it. Answers whether there is something, and all
+// of it is so now.
 static bool set_volume(struct sm_tap *t, float volume) {
     IMMDeviceCollection *devices = NULL;
     UINT many = 0, found = 0, good = 0;
@@ -124,7 +134,8 @@ static bool set_volume(struct sm_tap *t, float volume) {
             if (SUCCEEDED(ss->lpVtbl->GetSession(ss, k, &c)) && SUCCEEDED(c->lpVtbl->QueryInterface(c, &id_control, (void **)&c2)) && SUCCEEDED(c2->lpVtbl->GetProcessId(c2, &pid)) &&
                 pid && is_in(&ours, pid) && SUCCEEDED(c->lpVtbl->QueryInterface(c, &id_volume, (void **)&v))) {
                 float is = -1;
-                found++;
+                if (!found++) forget_quiet(t);
+                if (t->quiets < (int)(sizeof t->quiet / sizeof *t->quiet)) { v->lpVtbl->AddRef(v); t->quiet[t->quiets++] = v; }
                 if (SUCCEEDED(v->lpVtbl->GetMasterVolume(v, &is)) && fabsf(is - volume) <= volume * 0.01f) good++;
                 else if (SUCCEEDED(v->lpVtbl->SetMasterVolume(v, volume, NULL))) good++;
             }
@@ -218,7 +229,11 @@ static void close_capture(struct sm_tap *t) {
     LET_GO(t->capture);
     LET_GO(t->client);
     t->opened = 0;
-    if (t->mute) set_volume(t, 1);
+    if (t->mute) {
+        for (int i = 0; i < t->quiets; i++) t->quiet[i]->lpVtbl->SetMasterVolume(t->quiet[i], 1, NULL);
+        set_volume(t, 1);
+        forget_quiet(t);
+    }
     t->hushed = false;
 }
 

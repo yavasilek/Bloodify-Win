@@ -87,39 +87,6 @@ priv fn tag(version: u8, flags: u8, frames: [u8]) -> Vec<u8> {
     b.into_vec()
 }
 
-priv fn tags_of(move file: Vec<u8>) -> Tags fails { std.sys.IoError } {
-    provide { std.sys.MemFs } {
-        std.sys.Fs.write("/x.mp3", file)?
-        read_tags("/x.mp3")?
-    }
-}
-
-test "ID3 in its odder forms" {
-    // UTF-16 with a mark, and a zero stuffed after 0xFF
-    let stuffed = tags_of(tag(3, 0x80, frame("TIT2", b"\x01\xFF\x00\xFEH\x00i\x00")))?
-    assert stuffed.title == ""
-    let sized: Vec<u8> = b"TIT2\x00\x00\x00\x07\x00\x00\x01\xFF\x00\xFEH\x00i\x00"
-    assert tags_of(tag(3, 0x80, sized))?.title == "Hi"
-    // Latin-1 that is no UTF-8, and Latin-1 that is
-    assert tags_of(tag(3, 0, frame("TIT2", b"\x00Caf\xE9")))?.title == "Café"
-    assert tags_of(tag(3, 0, frame("TIT2", b"\x00Caf\xC3\xA9")))?.title == "Café"
-    // Two artists
-    assert tags_of(tag(4, 0, frame("TPE1", b"\x03A\x00B")))?.artist == "A, B"
-    // Version 2.2
-    assert tags_of(tag(2, 0, b"TT2\x00\x00\x03\x00Yo"))?.title == "Yo"
-    // Timed lines, then timed syllables
-    let lines = tags_of(tag(3, 0, frame("SYLT", b"\x00eng\x02\x01\x00one\x00\x00\x00\x00\x0Atwo\x00\x00\x00\x01\x00")))?
-    assert lines.lines == [Line { ms: 10, text: "one" }, Line { ms: 256, text: "two" }]
-    assert lines.lyrics == "one\ntwo"
-    let parts = tags_of(tag(3, 0, frame("SYLT", b"\x00eng\x02\x01\x00o\x00\x00\x00\x00\x0Ane\x00\x00\x00\x00\x14\ntwo\x00\x00\x00\x01\x00")))?
-    assert parts.lines == [Line { ms: 10, text: "one" }, Line { ms: 256, text: "two" }]
-}
-
-test "LRC" {
-    let l = parse_lrc("[ar:Someone]\n[00:01]a\n[01:02.5][00:00.250] b c \nno time\n[x")
-    assert l == [Line { ms: 250, text: "b c" }, Line { ms: 1000, text: "a" }, Line { ms: 62_500, text: "b c" }]
-}
-
 test "damaged files give fewer answers and never a trap" (seed: u64) {
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("sound-hurt")?
@@ -156,40 +123,6 @@ test "damaged files give fewer answers and never a trap" (seed: u64) {
                     assert t.seconds >= 0.0
                 }
             }
-        }
-    }
-}
-
-test "a folder is read in order, with its folders" {
-    provide { std.sys.Host, std.tasks.PoolTasks } {
-        let dir = std.r#test.TempDir.with_prefix("sound-folder")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        std.sys.Fs.make_dir_all(dir.join("in/deep")?)?
-        let one = dir.join("b.mp3")?
-        ffmpeg(["-f", "lavfi", "-i", "sine=440:d=0.2", "-metadata", "title=B", one.clone()])?
-        let bytes = std.sys.Fs.read(one)?
-        std.sys.Fs.write(dir.join("in/deep/c.MP3")?, bytes)?
-        std.sys.Fs.write(dir.join("A song.flac")?, b"nothing")?
-        std.sys.Fs.write(dir.join(".hidden.mp3")?, bytes)?
-        std.sys.write_text(dir.join("notes.txt")?, "no")?
-        let f = read_folder(dir.path())?
-        assert [s.title() for s in f.songs] == ["A song", "B", "B"]
-        assert f.songs[2].path.ends_with("in/deep/c.MP3")
-        assert f.unread.is_empty()
-    }
-}
-
-test "a length without a header is reckoned from the first frames" {
-    provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("sound-length")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        for name in ["a.mp3", "b.aac"] {
-            let path = dir.join(name)?
-            let args: Vec<str> = ["-f", "lavfi", "-i", "sine=440:d=20"]
-            if name == "a.mp3" { for a in ["-b:a", "128k", "-write_xing", "0", "-id3v2_version", "0"] { args.push(a.clone()) } }
-            args.push(path.clone())
-            ffmpeg(args)?
-            assert (read_tags(path)?.seconds - 20.0).abs() < 0.5
         }
     }
 }

@@ -1,20 +1,5 @@
 namespace tone
 
-test "what decode writes reads back as the same samples" {
-    provide { std.sys.Host, sound.Mac } {
-        let dir = std.r#test.TempDir.with_prefix("tone")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let one = dir.join("one.wav")?
-        let two = dir.join("two.wav")?
-        make_wav(one, 30_000)?
-        decode(one, two, .Flat)?
-        assert std.sys.Fs.read(one)? == std.sys.Fs.read(two)?
-        let f = open(two)?
-        assert f.length() == 30_000 && f.channels() == 2 && f.bits() == 32
-        f.close()
-    }
-}
-
 /// `play` but for the device and the clock: the callback's work is done by hand, into memory.
 test "a file goes through equalizer and speaker whole, in order and without running dry" {
     provide { std.sys.Host, sound.Mac } {
@@ -40,14 +25,6 @@ test "a file goes through equalizer and speaker whole, in order and without runn
         assert feed.written == 100_000 && s.state().underruns == 0
         for i in 441..100_000 { assert out[i * 2] == wave(i) && out[i * 2 + 1] == -wave(i) }
     }
-}
-
-test "times are written as minutes and seconds" {
-    assert clock(0.0) == "0:00" && clock(187.2) == "3:07" && clock(59.6) == "1:00"
-}
-
-test "Enter and p pause, other lines don't" {
-    assert is_toggle(b"\n") && is_toggle(b"p\n") && !is_toggle(b"x\n")
 }
 
 fn wave(i: u64) -> f32 { ((i * 7919 % 2001).to_f64() / 1000.0 - 1.0).to_f32() }

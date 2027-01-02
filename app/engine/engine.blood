@@ -44,6 +44,8 @@ struct Page {
     /// Those of them it was told whole.
     has: Set<str> = Set.new()
     pictures: Set<str> = Set.new()
+    /// One, when it only watches what plays (`watch.blood`).
+    watch: Vec<Watch> = []
 }
 
 fn fetch_on(dir: str, made_up: str, inbox: std.sync.Channel<str>, out: std.sync.Channel<Fetched>) needs { librespot.Web, librespot.Journal, std.sys.Fs, EngineBell } {
@@ -165,6 +167,14 @@ struct Engine {
     owns: Vec<bloodify.Own> = []
     /// The songs whose words pages have asked for since the last turn.
     words: Vec<str> = []
+    /// What another plugin pressed since the last turn, by the media keys' numbers.
+    pressed: Vec<i32> = []
+    /// How the music is to sound from away, until when that was said, and whether the player has to hear of it.
+    away: (f64, f64) = here()
+    away_until: u64 = 0
+    away_told: bool = true
+    /// When it ends, the music faded out; 0 for not at all.
+    ends_at: u64 = 0
     looked: u64 = 0
 }
 
@@ -196,13 +206,46 @@ fn Engine.serve(
                 4 => {
                     let b: Vec<u8> = Vec.filled(size, 0)
                     EngineMac.take(mut b)
-                    if bloodify.wire.read_page(b) is .Some(m) { e.hear(line, move m, wanted) } else { note("page $line said something that can't be read: $size bytes") }
+                    if is_watch(b) { for p in mut e.pages { if p.line == line && !p.known && p.watch.is_empty() { p.watch.push(Watch.new()) } } } else if pressed(b) is .Some(k) {
+                        let there = song_of(e.s).0 != "s"
+                        if there { e.pressed.push(k) }
+                        EngineMac.send(line, std.bytes.of_str(if there { "p1" } else { "p0" }))
+                    } else if away_said(b) is .Some(x) {
+                        e.away_until = std.sys.Clock.now() + AWAY_NS
+                        if x != e.away && e.ends_at == 0 {
+                            e.away = x
+                            e.away_told = false
+                        }
+                        EngineMac.send(line, std.bytes.of_str("p1"))
+                    } else if b == std.bytes.of_str("fade").view_of() {
+                        if e.ends_at == 0 {
+                            e.ends_at = std.sys.Clock.now() + if e.s.play.on { FADE_NS } else { 1 }
+                            let _ = deck.try_send(.Away { gain: 0.0, hz: e.away.1, slowly: true })
+                        }
+                        EngineMac.send(line, std.bytes.of_str("p1"))
+                    } else if bloodify.wire.read_page(b) is .Some(m) { e.hear(line, move m, wanted) } else { note("page $line said something that can't be read: $size bytes") }
                 }
                 _ => break
             }
         }
         let t = std.sys.Clock.now()
         e.s.today_ms = std.time.wall_ns() / 1_000_000
+        if e.ends_at != 0 {
+            if t >= e.ends_at {
+                note("ends: the music has faded out")
+                return
+            }
+        } else {
+            // Nobody says it any more: a page that is gone leaves no music behind a wall.
+            if t > e.away_until && e.away != here() {
+                e.away = here()
+                e.away_told = false
+            }
+            if !e.away_told {
+                e.away_told = true
+                let _ = deck.try_send(.Away { gain: e.away.0, hz: e.away.1, slowly: false })
+            }
+        }
 
         // What the other threads tell.
         let cmds = ui.Cmds.new<bloodify.Msg>()
@@ -229,10 +272,19 @@ fn Engine.serve(
         let _ = fetched.drain(mut got)
         for x in move got {
             let who: Vec<u64> = []
-            for p in mut e.pages { if p.pictures.remove(x.url) { who.push(p.line) } }
+            for p in mut e.pages {
+                if !p.pictures.remove(x.url) { continue }
+                if p.watch.is_empty() { who.push(p.line) } else if p.watch[0].cover == x.url {
+                    let b: Vec<u8> = Vec.with_capacity(x.bytes.len() + 1)
+                    b.push_str("c")
+                    b.append_cloned(x.bytes)
+                    EngineMac.send(p.line, b)
+                }
+            }
             let m = bloodify.wire.packed_engine(.Picture { url: x.url, bytes: x.bytes })
             for line in who { EngineMac.send(line, m) }
         }
+        for k in std.mem.replace(mut e.pressed, []) { e.does(bloodify.said(k, 0.0, e.s), mut cmds) }
         e.media(chores, painted, t, mut cmds)
         while cmds.pop() is .Some(_) {}
 
@@ -251,6 +303,7 @@ fn Engine.serve(
         e.s.place_told(n, e.hands.nth, t)
         if settled { e.tell_place(n, t) }
         e.tell_sound(n, t, ring)
+        e.tell_watchers(n, t, ring, wanted)
         if e.s.stirs != e.stirs {
             e.stirs = e.s.stirs
             e.stirred_at = t
@@ -261,7 +314,7 @@ fn Engine.serve(
         // How long to wait: not at all while somebody waits for the place after an order; never without a reason.
         let pages = e.pages.any { p => p.known && !p.minder }
         if pages || e.s.play.on { idle_since = t }
-        if !e.pages.is_empty() { alone_since = t }
+        if e.pages.any({ p => p.watch.is_empty() }) { alone_since = t }
         if t - idle_since > e.mode.idle_ms * 1_000_000 || t - alone_since > e.mode.alone_ms * 1_000_000 {
             note(if t - alone_since > e.mode.alone_ms * 1_000_000 { "ends: Pi has let go of it" } else { "ends: nothing to do" })
             return
@@ -275,9 +328,10 @@ fn Engine.serve(
         if took > 100 { note("a turn took $took ms") }
         let owed = e.pages.any { p => p.owed && p.shows }
         // The first sound comes a moment after the player says that it has begun.
-        let starts = e.s.play.on && !n.playing && e.pages.any { p => p.shows }
-        wait = if !settled && owed { 10 } else if starts || n.playing && e.pages.any({ p => p.listens }) { 30 } else if e.s.play.on { 5000 } else if t - e.stirred_at < 35_000_000_000 { 2100 } else { std.num.min(e.mode.idle_ms, 60_000) + 10 }
-        if e.pages.is_empty() { wait = std.num.min(wait, e.mode.alone_ms + 10) }
+        let starts = e.s.play.on && !n.playing && e.pages.any { p => p.shows || !p.watch.is_empty() }
+        wait = if !settled && owed { 10 } else if starts || n.playing && e.pages.any({ p => p.listens }) { 30 } else if n.playing && e.pages.any({ p => !p.watch.is_empty() }) { 50 } else if e.s.play.on { 5000 } else if t - e.stirred_at < 35_000_000_000 { 2100 } else { std.num.min(e.mode.idle_ms, 60_000) + 10 }
+        if e.ends_at != 0 { wait = std.num.min(wait, 30) } else if e.away != here() { wait = std.num.min(wait, 500) }
+        if !e.pages.any({ p => p.watch.is_empty() }) { wait = std.num.min(wait, e.mode.alone_ms + 10) }
     }
 }
 
@@ -451,7 +505,7 @@ fn Engine.tell_place(mut e: Engine, n: bloodify.Now, t: u64) needs { EngineMac }
 fn Engine.welcome(mut e: Engine, i: u64) needs { EngineMac } {
     let line = e.pages[i].line
     say(line, .Hello { version: bloodify.wire.VERSION, id: line, kept: bloodify.wire.kept_of(mut e.s), guest: e.s.guest, asking: e.s.who is .Asking, no_entry: e.s.no_entry.clone(), offline: e.s.offline, folders: e.s.folders.clone() })
-    match e.s.who { .In { name } => say(line, .News { news: .SignedIn { name: name.clone() }, numbers: [] }), .Out | .Waiting => say(line, .News { news: .SignedOut, numbers: [] }), _ => {} }
+    match e.s.who { .In { name } => say(line, .News { news: .SignedIn { name: name.clone(), user: e.s.user.clone() }, numbers: [] }), .Out | .Waiting => say(line, .News { news: .SignedOut, numbers: [] }), _ => {} }
     say(line, .News { news: .Side { side: e.s.lib.side.clone(), whole: true }, numbers: [] })
     say(line, .News { news: .Home { recent: e.s.recent.clone(), shelves: e.s.home.clone() }, numbers: [] })
     // The list that plays goes first: its songs have numbers then, and the queue is only those.

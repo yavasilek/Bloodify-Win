@@ -224,7 +224,7 @@ pub fn main() -> u8 {
             std.sys.Stdio.eprintln("FAKE_PORT names the port of the pretended Spotify")
             return 2
         }
-        provide { librespot.MacCalls, librespot.Web.Mac, librespot.Web.Local(port), librespot.Vault.Mac("Blood music test", true), librespot.Disk.Mac(std.sys.Env.var("FAKE_DISK") ?? "", std.num.parse_u64(std.sys.Env.var("FAKE_DISK_MOST") ?? "") ?? 500_000_000), librespot.Journal.Stderr(args.contains("-v")) } {
+        provide { librespot.MacCalls, librespot.Web.Mac, librespot.Web.Local(port), VaultFile(std.sys.Env.var("FAKE_VAULT") ?? "/tmp/bloodify-fake-vault"), librespot.Disk.Mac(std.sys.Env.var("FAKE_DISK") ?? "", std.num.parse_u64(std.sys.Env.var("FAKE_DISK_MOST") ?? "") ?? 500_000_000), librespot.Journal.Stderr(args.contains("-v")) } {
             let config = librespot.Config { access_point_key: key }
             try {
                 if args.len() > 1 && args[0] == "hold" {
@@ -251,4 +251,11 @@ pub fn main() -> u8 {
             librespot.spot.run(args, config)
         }
     }
+}
+
+/// The sign-in kept in a file: a test touches no Keychain.
+pub layer VaultFile(move path: str): librespot.Vault needs { std.sys.Fs } {
+    fn load() -> Option<Vec<u8>> fails { librespot.Error } { (try std.sys.Fs.read(path)).ok() }
+    fn save(secret: [u8]) fails { librespot.Error } { std.sys.Fs.write_atomic(path, secret) ?? {} }
+    fn erase() fails { librespot.Error } { std.sys.Fs.remove(path) ?? {} }
 }

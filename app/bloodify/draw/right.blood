@@ -6,7 +6,7 @@ fn draw_right(mut v: ui.View<Msg>, look: Look, s: State) {
     v.col("right", ui.Box { w: px(s.right_w()), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(0x0e0a0b)), clip_children: true }) }) { v => match s.right {
         .Queue => draw_queue(mut v, look, s)
         .Lyrics => draw_words(mut v, look, s, s.right_w(), s.main_h(), 23.0)
-        .Now => draw_now(mut v, look, s, s.right_w() - 40.0)
+        .Now => draw_now(mut v, look, s, if s.right_alone() { std.f32.min(s.right_w() - 40.0, std.f32.clamp(s.h - BAR_H - 150.0, 260.0, 480.0)) } else { s.right_w() - 40.0 })
         .None => {}
     } }
 }
@@ -17,7 +17,7 @@ fn draw_now(mut v: ui.View<Msg>, look: Look, s: State, w: f32) {
         v.col("none", ui.Box { h: .Fill, align: .Center, justify: .Center }) { v => v.text("t", s.tr("Nothing plays yet"), v.style(type_of(14.0, MEDIUM, FAINT))) }
         return
     }
-    v.scroll("now", ui.Box { h: .Fill, gap: 0.0, pad: ui.Insets { left: 20.0, top: 10.0, right: 20.0, bottom: 24.0 } }) { v =>
+    v.scroll("now", ui.Box { h: .Fill, gap: 0.0, pad: ui.Insets { left: (s.right_w() - w) * 0.5, top: 10.0, right: (s.right_w() - w) * 0.5, bottom: 24.0 } }) { v =>
         v.row("head", ui.Box { h: px(44.0), align: .Center }) { v =>
             let from = s.queue.from.clone()
             words_button(mut v, "t", if s.queue.list_name().is_empty() { song.name.clone() } else { s.list_title(from, s.queue.list_name()) }, type_of(16.0, HALF, TEXT), if from.contains(":") { .Go(.List(from)) } else { .Nothing })

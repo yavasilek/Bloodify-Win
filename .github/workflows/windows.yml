@@ -70,7 +70,7 @@ jobs:
           - { name: sound on 2022, args: sound --timeout 300, os: windows-2022 }
           - { name: vorbis, args: vorbis }
           # Not `visuals` as a whole: the tests for Metal can't be linked here.
-          - { name: visuals, args: visuals/ear_tests.blood visuals/flash_tests.blood visuals/visual_tests.blood visuals/hlsl.blood visuals/d3d --timeout 300 }
+          - { name: visuals, args: visuals/ear_tests.blood visuals/flash_tests.blood visuals/hlsl.blood visuals/d3d --timeout 300 }
     name: test (${{ matrix.name }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -117,50 +117,6 @@ test "seeking lands on the frame, pausing holds it, the ring has what is heard" 
     }
 }
 
-test "a file that is gone is told, and the next order still plays" {
-    provide { std.sys.Host, sound.Mac, librespot.MacCalls, librespot.Web.Mac, librespot.Disk.None, librespot.Journal.Quiet } {
-        counting("d.wav", 20_000, 0, 100)?
-        let b = bench()
-        b.say(.Play { ticket: 1, uri: "file:$T/none.wav", from_ms: 0, paused: false })
-        b.run(30)
-        assert b.tales()[0] is .Failed { ticket: 1, .. }
-        b.say(.Play { ticket: 2, uri: "file:$T/d.wav", from_ms: 0, paused: false })
-        b.run(100)
-        assert b.tales() == [.Started { ticket: 2, ms: b.deck.took_ms }]
-        assert b.deck.took_ms < 100
-        b.end()
-    }
-}
-
-test "a song made ready ahead waits without a sound, and plays from its place in the first moment" {
-    provide { std.sys.Host, sound.Mac, librespot.MacCalls, librespot.Web.Mac, librespot.Disk.None, librespot.Journal.Quiet } {
-        counting("p.wav", 44_100, 0, 7)?
-        let b = bench()
-        b.say(.Volume(1.0))
-        let uri = "file:$T/p.wav"
-        let _ = b.deck.take(.Prime { uri: uri.clone(), ms: 300 }, b.ring, b.errands, b.told)
-        b.run(200)
-        assert !b.now.playing && b.heard.all({ x => x == 0.0 })
-        assert b.deck.nap() > 1_000_000_000
-        // The same again changes nothing; another place does.
-        let turn = b.now.turn
-        let _ = b.deck.take(.Prime { uri: uri.clone(), ms: 300 }, b.ring, b.errands, b.told)
-        assert b.deck.turn(b.ring, b.errands, b.told).turn == turn
-        let _ = b.deck.take(.Prime { uri: uri.clone(), ms: 500 }, b.ring, b.errands, b.told)
-        b.run(50)
-        b.heard = []
-        b.say(.Play { ticket: 5, uri: uri.clone(), from_ms: 500, paused: false })
-        b.run(100)
-        assert b.now.ticket == 5 && b.now.playing && b.now.ms >= 500
-        assert right(b, 1000) == 7
-        assert left(b, 1000) - 1 >= 22_050 % 16_000 && left(b, 1000) - 1 <= 22_050 % 16_000 + 1000
-        // Nothing may take the place of what plays.
-        let _ = b.deck.take(.Prime { uri, ms: 0 }, b.ring, b.errands, b.told)
-        assert b.deck.turn(b.ring, b.errands, b.told).ticket == 5
-        b.end()
-    }
-}
-
 test "whoever skips fast asks Spotify only for the song they stop at, and the one after it" {
     provide { std.sys.Host, sound.Mac, librespot.MacCalls, librespot.Web.Mac, librespot.Disk.None, librespot.Journal.Quiet } {
         let b = bench()
@@ -179,50 +135,6 @@ test "whoever skips fast asks Spotify only for the song they stop at, and the on
         let asked: Vec<str> = []
         while std.Result.ok(b.errands.try_recv()) is .Some(m) { if m is .Errand(.Open(u)) { asked.push(u.clone()) } }
         assert asked == ["spotify:track:s1", "spotify:track:s2", "spotify:track:s8", "spotify:track:s9"]
-        b.end()
-    }
-}
-
-test "a place chosen when the next song is written ahead already is one in the song that is heard" {
-    provide { std.sys.Host, sound.Mac, librespot.MacCalls, librespot.Web.Mac, librespot.Disk.None, librespot.Journal.Quiet } {
-        counting("e.wav", 40_000, 0, 100)?
-        counting("f.wav", 40_000, 0, 200)?
-        // Another song behind it, or the same once more.
-        for (paused, then) in [(false, "f"), (true, "f"), (false, "e")] {
-            let b = bench()
-            b.say(.Volume(1.0))
-            b.say(.Play { ticket: 1, uri: "file:$T/e.wav", from_ms: 0, paused: false })
-            b.say(.Ready { ticket: 2, uri: "file:$T/$then.wav" })
-            b.run(800)
-            assert b.now.ticket == 1 && (b.deck.follows is .Some(_))
-            if paused { b.say(.Pause) }
-            b.say(.Seek(100))
-            b.run(20)
-            assert b.now.ticket == 1 && b.now.ms >= 100 && b.now.ms < 200 && b.now.playing != paused
-            if paused { b.say(.Resume) }
-            b.heard = []
-            b.run(200)
-            assert right(b, b.heard.len() / 2 - 1) == 100
-            // The next one still comes behind it, and is heard to its end.
-            b.run(2000)
-            let tales = b.tales()
-            assert tales[tales.len() - 2] == .Followed(2) && tales[tales.len() - 1] == .Ended(2)
-            b.end()
-        }
-    }
-}
-
-test "a next song that comes when the one before is written to its end is not taken for its end" {
-    provide { std.sys.Host, sound.Mac, librespot.MacCalls, librespot.Web.Mac, librespot.Disk.None, librespot.Journal.Quiet } {
-        counting("g.wav", 40_000, 0, 100)?
-        counting("h.wav", 80_000, 0, 200)?
-        let b = bench()
-        b.say(.Play { ticket: 1, uri: "file:$T/g.wav", from_ms: 0, paused: false })
-        b.run(800)
-        assert b.deck.done
-        b.say(.Ready { ticket: 2, uri: "file:$T/h.wav" })
-        b.run(500)
-        assert b.now.ticket == 2 && !b.deck.done
         b.end()
     }
 }

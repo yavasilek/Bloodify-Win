@@ -29,11 +29,15 @@ pub struct Cover {
 
 @derive(Eq, Hash)
 pub struct Want { pub url: str, pub side: u32 }
-pub fn Want.big(w: Want) -> bool { w.side > 110 && !w.wide() }
+pub fn Want.big(w: Want) -> bool { w.side > 110 && !w.wide() && !w.large() }
+/// The song's own cover in its panel, from Spotify's largest picture. One stays in memory: that is 1.6 MB at most.
+const USUAL: str = "/ab67616d00001e02"
+const LARGE: str = "/ab67616d0000b273"
+pub fn Want.large(w: Want) -> bool { w.url.contains(LARGE) }
 /// An artist's wide picture, so many pixels wide. One stays in memory: that is 4 MB.
 const WIDE: u32 = 1600
 pub fn Want.wide(w: Want) -> bool { w.side == WIDE }
-priv fn Want.kind(w: Want) -> u64 { if w.wide() { 2 } else if w.big() { 1 } else { 0 } }
+priv fn Want.kind(w: Want) -> u64 { if w.wide() { 2 } else if w.large() { 3 } else if w.big() { 1 } else { 0 } }
 
 pub linear struct Covers {
     priv all: Map<Want, Cover>
@@ -73,6 +77,20 @@ pub fn Covers.get(c: Covers, url: str, big: bool) -> ui.ImageId {
     if !c.asked.contains(key) { c.wanted.with { mut w => if !w.contains(key) { w.push(key.clone()) } } }
     if c.all.get_view(Want { url: url.clone(), side: c.side(!big) }) is .Some(x) { return x.image }
     ui.ImageId.none()
+}
+
+/// The picture for a place `size` points wide, which is more than the big ones have; one of those stands in until it is here.
+pub fn Covers.get_large(c: Covers, url: str, size: f32) -> ui.ImageId {
+    if !url.contains(USUAL) { return c.get(url, true) }
+    // In steps, or the panel's edge under the pointer would ask for one after the other.
+    let side = std.num.min(((size * c.scale / 64.0).to_u32() + 1) * 64, 640)
+    let key = Want { url: url.replace(USUAL, LARGE), side }
+    if c.all.get_view(key) is .Some(x) {
+        x.used.set(c.frame)
+        return x.image
+    }
+    if !c.asked.contains(key) { c.wanted.with { mut w => if !w.contains(key) { w.push(key.clone()) } } }
+    c.get(url, true)
 }
 
 /// An artist's wide picture.
@@ -150,6 +168,9 @@ pub fn Covers.take_wanted(mut c: Covers) -> Vec<Want> {
     out
 }
 
+/// Forgets what the last frame asked for.
+pub fn Covers.want_none(mut c: Covers) { c.wanted.with { mut w => w = [] } }
+
 /// A picture has come.
 pub fn Covers.put(mut c: Covers, move key: Want, image: ui.ImageId, tint: u32, move tokens: Vec<shader.Setting>, tall: f32 = 1.0) {
     let _ = c.asked.remove(key)
@@ -163,7 +184,7 @@ pub fn Covers.put(mut c: Covers, move key: Want, image: ui.ImageId, tint: u32, m
 pub fn Covers.trim(mut c: Covers) -> Vec<ui.ImageId> {
     let gone: Vec<ui.ImageId> = []
     if c.came == 0 || c.frame < c.came + 3 { return gone }
-    for kind in 0u64..3 {
+    for kind in 0u64..4 {
         let have: u64 = 0
         let oldest: u64 = std.u64.MAX
         let who: Option<Want> = .None
@@ -175,7 +196,7 @@ pub fn Covers.trim(mut c: Covers) -> Vec<ui.ImageId> {
                 who = .Some(k.clone())
             }
         }
-        if have > [SMALL_MOST, BIG_MOST, 1][kind] && oldest < c.came && who is .Some(k) { if c.all.remove(k) is .Some(x) { gone.push(x.image) } }
+        if have > [SMALL_MOST, BIG_MOST, 1, 1][kind] && oldest < c.came && who is .Some(k) { if c.all.remove(k) is .Some(x) { gone.push(x.image) } }
     }
     if gone.is_empty() { c.came = 0 }
     gone

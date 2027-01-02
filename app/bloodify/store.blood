@@ -12,12 +12,13 @@ pub struct SortKept { pub list: str, pub by: u64, pub down: bool }
 pub struct Saved {
     pub language: str = ""
     pub place: str = "home"
-    /// 0 where the slider was still the root of the loudness, 1 since each part of it is as many dB.
+    /// How the slider was meant: 0 as the root of the loudness, 1 as 55 dB in even parts, 2 as its cube root.
     pub taper: u64 = 0
     pub volume: f64 = 0.7
     pub zoom: f64 = 1.0
     pub eq: Vec<f64> = []
     pub eq_on: bool = true
+    pub even: bool = true
     pub preset: u64 = 0
     pub shuffle: bool = false
     pub repeat: u64 = 0
@@ -59,7 +60,7 @@ pub struct Saved {
 
 /// Where in which song it stands, written every few seconds between two whole `Saved`; gone after a proper goodbye.
 @derive(std.Json)
-pub struct Standing { pub uri: str = "", pub at_ms: u64 = 0, pub place_in: u64 = 0, pub from: str = "", pub volume: f64 = 0.85 }
+pub struct Standing { pub uri: str = "", pub at_ms: u64 = 0, pub place_in: u64 = 0, pub from: str = "", pub slider: f64 = -1.0 }
 
 @derive(std.Json)
 pub struct Kept { pub songs: Vec<Song>, pub side: Vec<Side>, pub lists: Vec<List>, pub home: Vec<Shelf>, pub recent: Vec<Card> }
@@ -67,7 +68,7 @@ pub struct Kept { pub songs: Vec<Song>, pub side: Vec<Side>, pub lists: Vec<List
 pub fn State.saved(s: State) -> Saved {
     let x = Saved {
         language: if s.russian { "ru" } else { "en" },
-        place: s.place.key(), taper: 1, zoom: s.zoom.to_f64(), volume: s.volume.to_f64(), eq: [s.eq.preamp], eq_on: s.eq_on, preset: s.preset, shuffle: s.queue.shuffle,
+        place: s.place.key(), taper: 2, zoom: s.zoom.to_f64(), volume: s.volume.to_f64(), eq: [s.eq.preamp], eq_on: s.eq_on, even: s.even, preset: s.preset, shuffle: s.queue.shuffle,
         repeat: match s.queue.repeat { .Off => 0, .All => 1, .One => 2 }, right: match s.right { .None => 0, .Queue => 1, .Lyrics => 2, .Now => 3 }, panel: s.panel,
         kind: KINDS.find_index({ x => x == s.browse.kind }) ?? 0, whose: match s.browse.whose { .Anyone => 0, .Mine => 1, .Spotify => 2 }, by: ORDERS.find_index({ x => x == s.browse.by }) ?? 0, shape: SHAPES.find_index({ x => x == s.browse.shape }) ?? 0,
         open: [x.clone() for x in s.browse.open.items_view()], side_wide: s.side_wide.to_f64(), side_small: s.side_small, right_wide: s.right_wide.to_f64(),
@@ -100,11 +101,13 @@ pub fn State.restore(mut s: State, x: Saved) {
     if x.language == "ru" || x.language == "en" { s.russian = x.language == "ru" }
     for n in x.songs { if s.lib.songs.find(n.uri) is .None { let _ = s.lib.songs.put(n.clone()) } }
     let at = std.f32.clamp(x.volume.to_f32(), 0.0, 1.0)
-    s.volume = if x.taper == 0 { place_of_loudness(at * at) } else { at }
+    s.volume = if x.taper == 0 { place_of_loudness(at * at) } else if x.taper == 1 && at > 0.0 { place_of_loudness(std.f32.pow(10.0, (at - 1.0) * 55.0 / 20.0)) } else { at }
     for o in x.sorts { if o.by < COLS.len() { s.sorts.insert(o.list.clone(), Sorted { by: COLS[o.by], down: o.down }) } }
     for u in x.shuffled { s.shuffled.insert(u.clone()) }
     s.zoom = std.f32.clamp(x.zoom.to_f32(), 0.8, 1.8)
     s.eq_on = x.eq_on
+    s.even = x.even
+    if !s.even { s.solo_asks.push(.Even(false)) }
     s.preset = x.preset
     if x.eq.len() == 11 {
         s.eq.preamp = x.eq[0]
@@ -181,7 +184,7 @@ pub fn State.recall(mut s: State, k: Kept) {
 /// After a crash: goes on from the last place that was written down, as far as the queue from before knows the song.
 pub fn State.stand(mut s: State, x: Standing) {
     let n = s.lib.songs.find(x.uri) ?? return
-    s.volume = std.f32.clamp(x.volume.to_f32(), 0.0, 1.0)
+    if x.slider >= 0.0 { s.volume = std.f32.min(x.slider.to_f32(), 1.0) }
     if s.queue.now is .Some(e) && e.song != n {
         if x.from == s.queue.from && x.place_in < s.queue.context.len() && s.queue.context[x.place_in] == n {
             let mine = s.queue.mine.clone()

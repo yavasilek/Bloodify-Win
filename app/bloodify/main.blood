@@ -120,13 +120,16 @@ pub fn run_app(move mode: Mode, each: (u64, State) -> bool) -> u8 needs { libres
         let t1 = fork { provide { sound.Mac } { play_on(quiet, deck, library, told, now, ring) { MacAny.wake() } } }
         // Read first: the session is opened with the song from the last time.
         let s = State.started(d.state)
+        let device = device_name()
+        s.device = device.clone()
         // Asked for before anything else, so that it is the first thing the session does.
+        if !s.even { let _ = deck.try_send(.Even(false)) }
         if s.restored() is .Some((uri, ms)) { let _ = deck.try_send(.Prime { uri, ms }) }
         let first = if s.restored() is .Some((uri, _)) { uri } else { "" }
         let t2 = fork { if mode.pretend { pretend_on(library, news) { MacAny.wake() } } else { library_on(mode.config.clone(), first, library, news, deck, { url => if quiet { std.sys.Fs.write_atomic("${d.state}/browse", url) ?? {} } else { MacAny.browse(url) } }) { MacAny.wake() } } }
         let t3 = fork { provide { std.tasks.PoolTasks } { work_on(d.covers, d.made_up, chores, painted, news) { MacAny.wake() } } }
         let t4 = fork { provide { std.tasks.PoolTasks } { work_on(d.covers, d.made_up, chores, painted, news) { MacAny.wake() } } }
-        let t5 = fork { solo_on(quiet, soloist.Config { folder: "${d.state}/soloist", cache: "${d.cache}/soloist", entry: if quiet { "Bloodify Soloist test" } else { "Bloodify Soloist" }, testing: quiet }, solo, news, told, now, ring) { MacAny.wake() } }
+        let t5 = fork { solo_on(quiet, soloist.Config { name: device.clone(), folder: "${d.state}/soloist", cache: "${d.cache}/soloist", entry: if quiet { "Bloodify Soloist test" } else { "Bloodify Soloist" }, testing: quiet }, solo, news, told, now, ring) { MacAny.wake() } }
         let t7 = fork { provide { visuals.metal.Mtl, visuals.d3d.Gpu } { screen_on(d.visuals, screen, news, now, ring, frame) { MacAny.wake() } } }
 
         if s.place is .List(u) { let _ = library.try_send(.Ask(.List(u.clone()))) }
@@ -139,7 +142,11 @@ pub fn run_app(move mode: Mode, each: (u64, State) -> bool) -> u8 needs { libres
         s.ended(d.state)
         // Nobody waits for the network when the person has said goodbye.
         // Windows closes through its workers' normal joins so capture and speakers can clean up.
-        if !mode.quiet && !(std.os.target() is .Windows) { MacWindow.leave() }
+        if !mode.quiet && !(std.os.target() is .Windows) {
+            // Soloist's thread ends with us here, before it could take away its copy of the key.
+            std.sys.Fs.remove("${d.state}/soloist/data/credentials/api_key") ?? ()
+            MacWindow.leave()
+        }
         let _ = deck.try_send(.Quit)
         let _ = library.try_send(.Quit)
         let _ = screen.try_send(.Quit)
@@ -300,6 +307,10 @@ priv fn window_loop(
                     s.go(.List(LOCAL))
                     changed = true
                 }
+            } else if what == 44 {
+                let b: [u8; 8192] = [0; 8192]
+                let k = MacWindow.path(mut b)
+                if k > 0 { q.push(.OpenLink(std.text.from_utf8_lossy(b[0..k]))) }
             } else if what >= 20 { menu.push(said(what, value, s)) } else { q.push(said(what, value, s)) }
         }
         while script < mode.script.len() && (std.sys.Clock.now() - began) / 1_000_000 >= mode.script[script].0 {
@@ -376,6 +387,12 @@ priv fn window_loop(
             }
         }
         for gone in look.covers.trim() { let _ = r.with_window(ui.app.MAIN) { mut w => w.release_image(gone) } }
+        // Drawn for other pixels than the window turned out to have, as at the start on a plain screen: it is drawn anew, and
+        // pictures of the wrong size would be made for nothing.
+        if look.k != s.scale * s.zoom {
+            look.covers.want_none()
+            r.invalidate(ui.app.MAIN)
+        }
         // The page's own picture goes before the rest.
         let page = first_of(s.page_cover(look))
         let wants = look.covers.take_wanted()
@@ -392,6 +409,7 @@ priv fn window_loop(
                 .Fullscreen => MacWindow.fullscreen()
                 .Copy(x) => MacWindow.copy_text(x)
                 .Folder => MacWindow.folder(if s.russian { 1 } else { 0 })
+                .Links => MacWindow.links()
                 .DragWindow => MacWindow.drag(0)
                 .ZoomWindow => MacWindow.drag(1)
                 .Reveal(x) => MacWindow.reveal(if x.is_empty() { d.visuals } else { x })
@@ -612,7 +630,7 @@ priv fn Lines.tell_mac(mut l: Lines, s: State, chores: std.sync.Channel<Chore>, 
 /// The made-up library's thread: it says yes to everything after a moment.
 pub fn pretend_on(inbox: std.sync.Channel<ToLibrary>, news: std.sync.Channel<News>, wake: () -> ()) {
     let s = pretend_state()
-    let _ = news.try_send(.SignedIn { name: "you" })
+    let _ = news.try_send(.SignedIn { name: "you", user: "you" })
     let _ = news.try_send(.Pretend)
     wake()
     let _ = s

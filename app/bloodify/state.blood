@@ -61,6 +61,8 @@ pub enum Msg {
     Back
     Ahead
     Scroll(f32)
+    /// The same by the wheel over the page's list, with where the pointer is.
+    Roll { by: f32, x: f32, y: f32 }
     SideScroll(f32)
     RightScroll(f32)
     RollEnd(u64)
@@ -73,6 +75,12 @@ pub enum Msg {
     /// What is dragged is held at the edge of a list, which rolls on.
     DragRoll
     RightClick { on: Spot, x: f32, y: f32 }
+    /// The menu of the row the keyboard is at, or of what plays.
+    MenuOpen
+    /// A letter pressed in the menu does its line, and is the window's own again a moment after it was let go.
+    MenuKey(Act, u8)
+    StillHeld
+    KeyFree(u64)
     Open(Spot)
     /// Plays a list from its start (or anywhere, when mixed).
     PlayList { uri: str, mixed: bool }
@@ -185,8 +193,13 @@ pub enum Msg {
     SignOut
     Guest
     AddFolder
+    Even
     /// The folder with the person's own visuals, in the Finder.
     OwnVisuals
+    /// A link of Spotify's, from the browser or put into the search.
+    OpenLink(str)
+    /// Windows is to open such links with Bloodify.
+    TakeLinks
     /// Takes the kept songs off the disk.
     ClearSongs
     DropFolder(u64)
@@ -202,6 +215,7 @@ pub enum Msg {
 @derive(Copy, Eq)
 pub enum Act { Play, PlayNext, InLine, Like, AddTo, Pin, OpenFolder, ArtistNo(u64), Remove, Album, Artist, Radio, CopyLink, Rename, DeleteList, Follow, PlayMixed, Unline, Reveal, Credits }
 
+/// `keys` is what the line shows and, while the menu is open, what does it: a capital letter, that with ⌥, or ⌫.
 pub struct Choice { pub label: str, pub symbol: str = "", pub act: Act, pub keys: str = "", pub line: bool = false, pub grave: bool = false, pub more: bool = false }
 
 pub struct Menu {
@@ -361,6 +375,8 @@ pub struct SoloView {
     pub found: bool = false
     /// Seconds that the person has been at the step with Spotify's app.
     pub waited: u64 = 0
+    /// Whom Soloist said it is signed in as.
+    pub account: str = ""
     /// The song that plays now is Soloist's.
     pub now: bool = false
 }
@@ -434,6 +450,12 @@ pub struct State {
     pub side_small: bool = false
     pub side_wide: f32 = 320.0
     pub right_wide: f32 = 372.0
+    /// How Soloist is called among Spotify's devices.
+    pub device: str = "Bloodify"
+    /// The user name of whoever is signed in.
+    pub user: str = ""
+    /// The song's panel was asked for where it takes the page's place.
+    pub now_alone: bool = false
     /// The edge under the pointer, and the one that is dragged.
     pub edge: u8 = 0
     pub grabbed: u8 = 0
@@ -488,6 +510,8 @@ pub struct State {
     pub muted: bool = false
     pub eq: sound.Curve = sound.Curve { preamp: 0.0, bands: [0.0; 10] }
     pub eq_on: bool = true
+    /// Every song is made as loud as the others.
+    pub even: bool = true
     pub preset: u64 = 0
     pub eq_open: bool = false
     pub words: Words = .None
@@ -503,6 +527,9 @@ pub struct State {
     /// The visual of the last time, until the list of them is here.
     pub look_wanted: str = "melt"
     pub menu: Option<Menu> = .None
+    /// The letter pressed in a menu, which may still be held, and how often it was heard.
+    pub held: u8 = 0
+    pub held_n: u64 = 0
     pub dialog: Option<Dialog> = .None
     pub palette: Option<Palette> = .None
     pub adder: Option<Adder> = .None
@@ -537,8 +564,14 @@ pub struct State {
     pub asks: Vec<Ask> = []
     pub orders: Vec<Order> = []
     pub wishes: Vec<Wish> = []
+    /// A link that came before the sign-in was through.
+    pub link: str = ""
+    /// The place that was open when a song's page was asked for.
+    pub link_from: str = ""
     /// A song that was pressed and may be played next moment.
     pub warm: str = ""
+    /// What comes after the next song, for the player to have ready.
+    pub further: Vec<str> = []
     /// How long the last song took from the click to the first sound, in ms.
     pub took_ms: u64 = 0
     /// How this start went, in ms: signed in, the last song ready, both since the start; then for the first song that was
@@ -554,6 +587,9 @@ pub struct State {
     pub rolling: bool = false
     pub roll: u64 = 0
     pub rolled: u64 = 0
+    /// Where the pointer was when the wheel last turned over the page.
+    pub rolled_x: f32 = 0.0
+    pub rolled_y: f32 = 0.0
     pub side_asked_ms: i64 = 0
     /// Songs in a row that would not play.
     pub refused: u64 = 0
@@ -585,6 +621,8 @@ pub enum Ask {
     TakeBack { ticket: u64, of: u64 }
     Folders(Vec<str>)
     Radio(str)
+    /// The page that this song or episode is on.
+    PageOf(str)
     /// Whether Spotify gives this account song keys, when there is nothing else to do.
     TryKeys
     /// How much the kept songs take, after clearing them or not.
@@ -596,7 +634,7 @@ pub enum Ask {
 /// What the library's thread answers.
 @derive(bind.Pack)
 pub enum News {
-    SignedIn { name: str }
+    SignedIn { name: str, user: str }
     SignedOut
     SignInFailed(str)
     Offline(bool)
@@ -624,8 +662,10 @@ pub enum News {
     Looks(Vec<LookInfo>)
     LookTrouble(str)
     KeysGiven(bool)
-    Solo { state: SoloState, hears: Hears }
+    Solo { state: SoloState, hears: Hears, account: str }
     SoloKeyBad
+    /// Where a song lies that was asked for by its address, or "".
+    PageOf(str)
     /// The made-up library, whole.
     Pretend
 }
@@ -663,6 +703,6 @@ pub enum Order {
 
 /// For macOS.
 @derive(Eq)
-pub enum Wish { Fullscreen, Copy(str), Folder, DragWindow, ZoomWindow, Reveal(str), Say(str), Browse(str), Details,
+pub enum Wish { Fullscreen, Copy(str), Folder, Links, DragWindow, ZoomWindow, Reveal(str), Say(str), Browse(str), Details,
     /// The clipboard is looked at once, for a key.
     PasteKey, WatchKey, Updater(i32) }

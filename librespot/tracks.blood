@@ -217,9 +217,29 @@ priv fn market(s: Session) -> Market needs { std.sys.Clock } {
 }
 
 /// Spotify's own record of each of `uris` (TRACK_V4 and its like), by address; what it does not know is missing.
-/// 200 at a time, and as many as six such batches at once.
+/// Whole batches come back as "502" when its servers are busy, although the songs are there: those are asked for again, and
+/// what still has no answer then is in `Session.is_unsure`.
 priv fn records(mut s: Session, uris: Vec<Uri>) -> Map<Uri, Vec<u8>> needs { World } fails { Error } {
+    let found: Map<Uri, Vec<u8>> = Map.new()
+    let left = uris.clone()
+    for wait in [0i64, 300, 900, 1800] {
+        if wait > 0 { std.sys.Clock.sleep(std.time.millis(wait)) }
+        left = ask_records(mut s, left, mut found)?
+        if left.is_empty() { break }
+        Journal.note("Spotify was too busy to tell of ${left.len()} things")
+    }
+    for u in uris { let _ = s.unsure.remove(u) }
+    for u in left { let _ = s.unsure.insert(u) }
+    found
+}
+
+/// Whether Spotify had no time to answer when this was last asked for: it may well be there.
+pub fn Session.is_unsure(s: Session, u: Uri) -> bool { s.unsure.contains(u) }
+
+/// Asks 200 at a time, and as many as six such batches at once. Answers what is to be asked again.
+priv fn ask_records(mut s: Session, uris: Vec<Uri>, mut found: Map<Uri, Vec<u8>>) -> Vec<Uri> needs { World } fails { Error } {
     let batches: Vec<Ask> = []
+    let again: Vec<Uri> = []
     let seen: Set<Uri> = Set.new()
     let w = proto.Writer.new()
     let n: u64 = 0
@@ -240,7 +260,6 @@ priv fn records(mut s: Session, uris: Vec<Uri>) -> Map<Uri, Vec<u8>> needs { Wor
         }
     }
     if n > 0 { batches.push(record_batch(owned(w.view_of()))) }
-    let found: Map<Uri, Vec<u8>> = Map.new()
     for body in ask_many(mut s, batches)? {
         for p in parts(body, DOING_TRACKS)? {
             if p.n != 2 { continue }
@@ -252,14 +271,15 @@ priv fn records(mut s: Session, uris: Vec<Uri>) -> Map<Uri, Vec<u8>> needs { Wor
                 if value.is_empty() {
                     let status: u64 = 0
                     for h in parts(deep(one, [1], DOING_TRACKS)?, DOING_TRACKS)? { if h.n == 1 { status = h.value } }
-                    Journal.note("Spotify has no record of ${words(deep(one, [2], DOING_TRACKS)?)}: it says $status")
+                    let what = words(deep(one, [2], DOING_TRACKS)?)
+                    if status == 429 || status >= 500 { again.push(Uri.parse(what)?) } else { Journal.note("Spotify has no record of $what: it says $status") }
                     continue
                 }
                 found.insert(Uri.parse(words(deep(one, [2], DOING_TRACKS)?))?, value)
             }
         }
     }
-    found
+    again
 }
 
 priv fn record_batch(move body: Vec<u8>) -> Ask {

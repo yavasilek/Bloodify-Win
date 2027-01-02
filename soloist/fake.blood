@@ -81,6 +81,10 @@ priv fn play_scene(scene: str, at: str) needs { soloist.World, std.sys.Stdio } f
         s.start()
         ready(mut s, mut all)?
         for e in all { must(!(e is .State(.Fetching { .. })) && !(e is .State(.Unpaired)), "straight on", s)? }
+    } else if scene == "slow" {
+        // Its pairing takes 25 seconds to come back: it isn't asked for again meanwhile.
+        until(mut s, mut all, "comes back", 60_000, { s, _ => s.state() is .Ready { .. } })?
+        for e in all { must(!(e is .State(.Unpaired)), "not asked again", s)? }
     } else if scene == "play" {
         s.volume(77)
         s.play("spotify:playlist:p")

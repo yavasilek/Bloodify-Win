@@ -82,7 +82,9 @@ fn State.solo_on_(mut s: State, m: Msg, mut cmds: ui.Cmds<Msg>) {
     }
 }
 
-fn State.solo_news(mut s: State, state: SoloState, hears: Hears, mut cmds: ui.Cmds<Msg>) {
+fn State.solo_news(mut s: State, state: SoloState, hears: Hears, account: str, mut cmds: ui.Cmds<Msg>) {
+    // Only now can the song begin: it has its whole time from here.
+    if (s.solo.state is .Starting) && (state is .Ready) { s.play.waited = 0 }
     s.solo.state = state.clone()
     s.solo.hears = hears
     // Windows asks nobody, so nor do we: it is only tried.
@@ -90,6 +92,11 @@ fn State.solo_news(mut s: State, state: SoloState, hears: Hears, mut cmds: ui.Cm
     if s.solo.open && (hears is .Yes | .No) && (s.solo.settled is .Unknown) {
         s.solo.settled = hears
         s.solo_ready(mut cmds)
+    }
+    // Somebody else at home has picked this one in their Spotify.
+    if !account.is_empty() && account != s.solo.account && !s.user.is_empty() {
+        s.solo.account = account.clone()
+        if std.text.lower(s.user) != std.text.lower(account) { s.say("Soloist is signed in to another account. Pick \"${s.device}\" in your own Spotify to change that.", .Grave, mut cmds) }
     }
     // It wants something of the person while they wait for a song.
     if s.solo.on && !s.solo.open && s.play.loading && (state is .NeedsKey | .Unpaired | .BadKey) {
@@ -160,7 +167,7 @@ fn draw_solo(mut v: ui.View<Msg>, look: Look, s: State) {
     let (nth, title, text, button): (u64, str, str, str) = match step {
         .Key => (0, if s.solo.found { s.tr("Found your key") } else { s.tr("Get your key") }, if s.solo.found { if windows { s.tr("It was on your clipboard. It stays on this PC, enciphered.") } else { "It was on your clipboard. It goes into this Mac's Keychain." } } else { s.tr("Soloist, a small helper from Spotify, plays the songs. It needs a free key: make one on Spotify's page and copy it.") }, if s.solo.text.trim().is_empty() { s.tr("Open Spotify's page") } else { s.tr("Go on") })
         .Fetch => (0, if s.solo.state is .Fetching { .. } { s.tr("Downloading from Spotify") } else { s.tr("Starting") }, s.tr("Nothing to do. It goes on by itself."), "")
-        .Pair => (1, s.tr("Choose Bloodify in Spotify"), if windows && s.russian { "Включите музыку в приложении или веб-плеере Spotify.\nОдин раз выберите Bloodify в списке устройств." } else if windows { "Open Spotify, the app or the web player, and play something. Then pick \"Bloodify\" in its list of devices.\nOnly this once. If Windows asks about soloist.exe and your network, allow it." } else { "Open Spotify, the app or the web player, and play something. Then pick \"Bloodify\" in its list of devices.\nOnly this once." }, "")
+        .Pair => (1, s.tr("Choose Bloodify in Spotify"), if windows && s.russian { "Включите музыку в приложении или веб-плеере Spotify.\nОдин раз выберите ${s.device} в списке устройств." } else if windows { "Open Spotify, the app or the web player, and play something. Then pick \"${s.device}\" in its list of devices.\nOnly this once. If Windows asks about soloist.exe and your network, allow it." } else { "Open Spotify, the app or the web player, and play something. Then pick \"${s.device}\" in its list of devices.\nOnly this once." }, "")
         .Hear | .Done if windows => (2, s.tr("Almost there"), s.tr("Nothing to do. It goes on by itself."), "")
         .Hear | .Done => (2, "Keep the visualizers and the equalizer", "For these Bloodify has to hear Soloist. macOS calls that System Audio Recording and asks you now.\nOnly Soloist is heard, and nothing is recorded.", if s.solo.hears is .Asking { "macOS is asking…" } else { "Allow" })
         .Bad => (0, s.tr("That didn't work"), if s.solo.state is .Failed(t) { t.clone() } else { "" }, s.tr("Try again"))

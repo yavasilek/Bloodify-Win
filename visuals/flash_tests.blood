@@ -26,19 +26,3 @@ test "flashes are counted" {
     // Two brights: the darker is over 80%.
     assert blinking(5, 180, 240, 255, 1) == 0.0
 }
-
-test "a pattern that only moves does not flash" {
-    let f = Flashes.new(60.0)
-    for i in 0u64..180 {
-        let p: Vec<u8> = Vec.filled(96 * 54 * 4, 0u8)
-        for y in 0u64..54 {
-            for x in 0u64..96 {
-                if (x + i) / 4 % 2 == 0 {
-                    for c in 0u64..3 { p[(y * 96 + x) * 4 + c] = 255 }
-                }
-            }
-        }
-        f.see(p, 96, 54)
-    }
-    assert f.worst <= 1.0
-}

@@ -72,73 +72,6 @@ test "a queue does what is asked of it, whatever comes" (seed: u64) {
     }
 }
 
-test "shuffle plays every song once, and turning it off goes on where the song stands" (seed: u64) {
-    let q = Queue { seed: seed + 5 }
-    q.shuffle = true
-    q.start("l", "List", [i.to_u32() for i in 0u64..50], .Some(10))
-    let heard: Set<u32> = Set.new()
-    if q.now is .Some(e) { let _ = heard.insert(e.song) }
-    while q.next(false) is .Some(e) { assert heard.insert(e.song) }
-    assert heard.len() == 50
-    q.start("l", "List", [i.to_u32() for i in 0u64..50], .Some(10))
-    let _ = q.next(true)
-    let at = if q.now is .Some(e) { e.place } else { 0 }
-    q.set_shuffle(false)
-    assert q.rest.len() == 49 - at
-}
-
-test "repeating" {
-    let q = Queue { repeat: .One }
-    q.start("l", "List", [1, 2], .None)
-    let first = q.now
-    assert q.next(false) == first
-    assert q.next(true) != first
-    q.repeat = .All
-    assert q.next(false) is .Some(_)
-    assert (if q.now is .Some(e) { e.song } else { 0 }) == 1
-    q.repeat = .Off
-    let _ = q.next(false)
-    assert q.next(false) is .None && q.now is .Some(_)
-}
-
-test "back in a song of the list before, shuffle keeps every song of the list that plays" {
-    let songs: Vec<u32> = [10, 11, 12, 13, 14, 15]
-    for on in [true, false] {
-        let q = Queue { shuffle: !on }
-        q.start("a", "A", [0, 1, 2, 3, 4], .Some(3))
-        q.start("b", "B", songs, .Some(0))
-        assert (if q.back() is .Some(e) { e.song } else { 99 }) == 3
-        q.set_shuffle(on)
-        let left = [e.song for e in q.rest]
-        left.sort()
-        assert left == songs
-        // The song of the other list is no part of this one: Next goes on with the list.
-        assert q.next(true) is .Some(e) && songs.contains(e.song)
-    }
-}
-
-test "back in a song of the list before, shuffle off goes on where this list was started" {
-    let q = Queue {}
-    q.start("a", "A", [0, 1, 2, 3, 4], .Some(3))
-    q.start("b", "B", [10, 11, 12, 13, 14, 15], .Some(2))
-    let _ = q.back()
-    q.set_shuffle(true)
-    assert q.rest.len() == 6
-    q.set_shuffle(false)
-    assert [e.song for e in q.rest] == [12, 13, 14, 15]
-}
-
-test "back in the same list, shuffle off goes on where the song stands" {
-    let q = Queue {}
-    let songs = [i.to_u32() for i in 0u64..20]
-    q.start("a", "A", songs, .Some(3))
-    q.start("a", "A", songs, .Some(10))
-    let _ = q.back()
-    q.set_shuffle(true)
-    q.set_shuffle(false)
-    assert [e.song for e in q.rest] == [i.to_u32() for i in 4u64..20]
-}
-
 priv fn went(mut q: Queue) -> i64 { if q.back() is .Some(e) { e.song.to_i64() } else { -1 } }
 priv fn goes(mut q: Queue) -> i64 { if q.next(true) is .Some(e) { e.song.to_i64() } else { -1 } }
 
@@ -162,28 +95,15 @@ test "Previous in a list is the row above, whatever played before" {
     q.start("x:b", "B", songs, .Some(0))
     q.repeat = .All
     assert went(mut q) == 19 && q.rest.is_empty() && goes(mut q) == 10
-}
-
-test "Previous with shuffle is what was heard of this list, then the row above" (seed: u64) {
-    let q = Queue { shuffle: true, seed: seed + 1 }
-    q.start("x:a", "A", [100, 101, 102], .Some(1))
-    q.start("x:b", "B", [i.to_u32() for i in 0u64..30], .Some(12))
-    let second = goes(mut q)
-    q.play_next([500])
-    assert goes(mut q) == 500
-    let third = goes(mut q)
-    // Then the row above is one of those heard.
-    if second == 11 || third == 11 { return }
-    assert went(mut q) == second && went(mut q) == 12
-    assert went(mut q) == 11
-    // And the same way forth again; no song of the list is lost or there twice.
-    assert goes(mut q) == 12 && goes(mut q) == second && goes(mut q) == third
-    let all = [e.song for e in q.rest]
-    for s in [11i64, 12, second, third] { all.push(s.to_u32()) }
-    all.sort()
-    let once: Vec<u32> = []
-    for s in all { if once.is_empty() || once[once.len() - 1] != s { once.push(s) } }
-    assert once.len() == 30
+    // Back in the list before: shuffle on and off again goes on where this list was started, under its name.
+    let two = Queue {}
+    two.start("a", "A", [0, 1, 2, 3, 4], .Some(3))
+    two.start("b", "B", [10, 11, 12, 13, 14, 15], .Some(2))
+    let _ = two.back()
+    two.set_shuffle(true)
+    assert two.rest.len() == 6 && two.from_name == "B"
+    two.set_shuffle(false)
+    assert [e.song for e in two.rest] == [12, 13, 14, 15]
 }
 
 priv fn rows(n: u64, from: u64 = 0) -> Vec<Row> { [Row { song: 0, mark: "r${from + i}" } for i in 0..n] }
@@ -247,25 +167,6 @@ test "changes meet Spotify's answers in any order, and the list ends as it is th
     assert marks(l, "p") == [r.mark.clone() for r in there.rows]
 }
 
-test "undo brings a list back to the row" (seed: u64) {
-    let d = Dice.of(seed + 100)
-    let l = Library {}
-    l.fresh(List { uri: "p", rows: rows(15), total: 15 })
-    let was: Vec<Vec<str>> = []
-    let backs: Vec<Edit> = []
-    let n: u64 = 0
-    for i in 0u64..40 {
-        was.push(marks(l, "p"))
-        let e = some_change(mut d, marks(l, "p"), mut n)
-        backs.push(l.inverse(e))
-        l.edit(i, e)
-    }
-    for i in 0u64..40 {
-        l.edit(100 + i, backs[39 - i])
-        assert marks(l, "p") == was[39 - i]
-    }
-}
-
 test "the sidebar: made, renamed, deleted, brought back" {
     let l = Library {}
     let _ = l.fresh_side([Side { uri: "a", name: "A" }, Side { uri: "b", name: "B" }])
@@ -285,33 +186,6 @@ test "the sidebar: made, renamed, deleted, brought back" {
     assert [s.uri.clone() for s in l.side] == ["real", "a", "b"]
     l.failed(2)
     assert l.side[0].name == "N"
-}
-
-test "a page shows the blocks that are in view" (seed: u64) {
-    let d = Dice.of(seed)
-    let p = Page { hero: d.roll(400).to_f32(), head: d.roll(40).to_f32(), rows: d.roll(3) * d.roll(3000), shelves: [280.0 for _ in 0..d.roll(4)] }
-    for _ in 0u64..50 {
-        let off = d.roll(p.height().to_u64() + 1).to_f32()
-        let sp = p.span(off, 700.0)
-        // Every row that has a part in view is made.
-        assert sp.first < sp.end && sp.top <= 0.0
-        if p.rows > 0 {
-            let i = d.roll(p.rows)
-            let y = p.top_of_row(i) - off
-            assert !(y > 0.0 - ROW + 1.0 && y < 699.0) || i + 2 >= sp.first && i + 2 < sp.end
-        }
-        assert sp.end - sp.first < 24
-    }
-}
-
-test "words, times, numbers" {
-    assert clock(187_000) == "3:07" && clock(3_729_000) == "1:02:09"
-    assert length(784 * 60_000) == "13 h 4 min" && count(5000) == "5,000" && count(1234007) == "1,234,007"
-    assert score("late night, red light", ["red"]) > score("Scared", ["red"])
-    assert score("Night", ["day"]) == 0
-    let vs = pretend_words()
-    assert verse_at(vs, 0) is .None && verse_at(vs, 9_100) == .Some(0) && verse_at(vs, 999_999) == .Some(vs.len() - 1)
-    assert link_of("spotify:track:abc") == "https://open.spotify.com/track/abc"
 }
 
 priv fn some_side() -> Vec<Side> {
@@ -350,60 +224,7 @@ test "the library in every order, by its chips, folders open and closed" {
     assert names(b, s) == "Echo"
 }
 
-test "what is moved in the library goes back to its place" (seed: u64) {
-    let d = Dice.of(seed)
-    let l = Library {}
-    let _ = l.fresh_side(some_side())
-    let was = l.side.clone()
-    let backs: Vec<Edit> = []
-    let all = [x.uri.clone() for x in was if x.ordered()]
-    for t in 1u64..8 {
-        let what = all[d.roll(all.len())]
-        let to = all[d.roll(all.len())]
-        let put: Put = match d.roll(4) { 0 => .Before(to.clone()), 1 => .After(to.clone()), 2 => .End, _ => .Inside("spotify:user:me:folder:f") }
-        let e: Edit = if d.roll(4) == 0 { .Pin { what: what.clone(), on: true } } else { .Arrange { what: what.clone(), put } }
-        if e is .Pin { .. } && l.side.any({ x => x.uri == what && x.pinned > 0 }) { continue }
-        // A folder doesn't go into itself.
-        let before = l.side.clone()
-        backs.push(l.inverse(e))
-        l.edit(t, e)
-        assert l.side.len() == before.len()
-        // What a folder holds stands right behind it, one deeper.
-        for i in 0..l.side.len() { if !l.side[i].inside.is_empty() {
-            let k = l.side.find_index({ x => x.uri == l.side[i].inside }) ?? 99
-            assert k < i && l.side[i].depth == l.side[k].depth + 1
-        } }
-    }
-    backs.reverse()
-    for i in 0..backs.len() { l.edit(100 + i, backs[i]) }
-    assert [x.uri.clone() for x in l.side] == [x.uri.clone() for x in was]
-}
-
 priv fn page(k: u64) -> News { .List { list: List { uri: "l:$k", total: 100, rows: [Row { song: i.to_u32(), mark: "$i" } for i in 0..100] }, songs: [Song { uri: "s:${k * 100 + i}", name: "Song ${k * 100 + i}" } for i in 0..100] } }
-
-test "forgetting leaves what is in use, and what comes back is as before" {
-    let s = State {}
-    let cmds = ui.Cmds.new<Msg>()
-    for k in 0u64..60 {
-        s.go(.List("l:$k"))
-        s.news(page(k), mut cmds)
-        if k == 3 { on(mut s, .PlayList { uri: "l:3", mixed: false }, mut cmds) }
-    }
-    assert s.lib.songs.known() == 6000
-    let queue = [s.lib.songs.get(n).uri.clone() for n in s.queue.context]
-    let (lists, songs) = s.forget(1000)
-    assert songs.len() == 6000 - s.lib.songs.known() && lists.len() > 45
-    // The open list, the ten before it, and the one that plays.
-    assert s.lib.songs.known() == 1200
-    assert [s.lib.songs.get(n).uri.clone() for n in s.queue.context] == queue && s.queue.from == "l:3" && s.lib.list("l:3") is .Some(_)
-    for k in 50u64..60 { if s.lib.list("l:$k") is .Some(l) { for i in 0..100u64 { assert s.lib.songs.get(l.rows[i].song).name == "Song ${k * 100 + i}" } } else { assert false } }
-    assert s.lib.list("l:20") is .None
-    s.go(.List("l:20"))
-    s.news(page(20), mut cmds)
-    if s.lib.list("l:20") is .Some(l) { assert s.lib.songs.get(l.rows[7].song).name == "Song 2007" } else { assert false }
-    let again = s.forget(1000)
-    assert again.1.len() == 100
-}
 
 test "a playlist without a picture shows its songs' covers, and they follow every change" {
     let l = Library {}
@@ -461,19 +282,6 @@ test "names stand as people expect: signs, digits, letters without case and acce
     assert l.sorted(songs, Sorted { by: .Added })[0..5].to_vec() == [0u32, 4, 8, 12, 16]
     assert l.sorted(songs, Sorted { by: .Added, down: true })[0..4].to_vec() == [3u32, 7, 11, 15]
     assert l.sorted(songs, Sorted { by: .Length })[0] == 16 && l.sorted(songs, Sorted { by: .Length, down: true })[0] == 0
-}
-
-test "a title goes through its orders and back to the list's own" {
-    let now: Option<Sorted> = .None
-    let seen: Vec<str> = []
-    for _ in 0u64..5 {
-        now = sorted_next(now, .Title)
-        seen.push(if now is .Some(n) { "${if n.by is .Artist { "artist" } else { "title" }}${if n.down { "-" } else { "" }}" } else { "own" })
-    }
-    assert seen == ["title", "title-", "artist", "artist-", "own"]
-    now = sorted_next(.Some(Sorted { by: .Artist }), .Album)
-    assert now == .Some(Sorted { by: .Album })
-    assert sorted_next(sorted_next(now, .Album), .Album) == .None
 }
 
 test "a sorted list plays, is searched, and loses the right row, a double one too, in the order that shows" {

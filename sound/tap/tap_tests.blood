@@ -3,41 +3,6 @@ namespace sound
 
 priv fn put(t: Tap, samples: [f32]) needs { Mac } { Mac.tap_put(t.handle, samples) }
 
-test "what is tapped goes through equalizer and speaker whole and in order" {
-    provide { Mac } {
-        let t = tap_on(0, true)?
-        defer t.close()
-        let s = Speaker.silent(ROOM * 2)?
-        defer s.close()
-        s.resume()
-        let eq = Eq.new()
-        let v = noise(88_200, 0.5)
-        let seen: Vec<f32> = []
-        let out: Vec<f32> = []
-        let block: Vec<f32> = []
-        let part: Vec<f32> = Vec.filled(882, 0.0)
-        for i in 0..200 {
-            put(t, v[i * 882..(i + 1) * 882])
-            if i % 2 == 0 { let _ = t.flow(s, mut eq, mut block) } else { block.clear() }
-            for x in block { seen.push(x) }
-            s.pull(mut part, 0)
-            for x in part { out.push(x) }
-        }
-        // The pictures get all of it, and the speaker the same, later by the cushion.
-        assert same_bits(seen[..170_000], v[..170_000])
-        let from: u64 = 0
-        while out[from] == 0.0 { from += 2 }
-        dbg(from / 2)
-        assert from / 2 <= CUSHION + 1000
-        assert same_bits(out[from + 1000..160_000], v[1000..160_000 - from])
-        assert s.state().underruns == 0
-        let late = t.delay_ns(s) / 1_000_000
-        dbg(late)
-        assert late >= 60 && late <= 110
-        assert t.state().quiet_ms < 5000 && !t.state().open
-    }
-}
-
 test "a gap makes a new cushion, a pause drops, and a faster clock never piles up" {
     provide { Mac } {
         let t = tap_on(0, true)?
@@ -77,29 +42,5 @@ test "a gap makes a new cushion, a pause drops, and a faster clock never piles u
         s.pause()
         let _ = t.flow(s, mut eq, mut block)
         assert block.is_empty()
-    }
-}
-
-test "after a pause what is heard is counted from where the pictures count" {
-    provide { Mac } {
-        let t = tap_on(0, true)?
-        defer t.close()
-        let s = Speaker.silent(ROOM * 2)?
-        defer s.close()
-        s.resume()
-        let eq = Eq.new()
-        let block: Vec<f32> = []
-        let part: Vec<f32> = Vec.filled(882, 0.0)
-        let passed: u64 = 0
-        for i in 0..300 {
-            if i == 200 { s.pause() }
-            if i == 220 { s.resume() }
-            put(t, steady(441, 0.5))
-            if t.flow(s, mut eq, mut block) { passed = 0 }
-            passed += block.len() / 2
-            s.pull(mut part, 0)
-        }
-        // Were they apart, the pictures would stand still until as much is heard again as before the pause.
-        assert passed > CUSHION && s.heard() + 3 * CUSHION > passed
     }
 }

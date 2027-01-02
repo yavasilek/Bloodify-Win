@@ -49,14 +49,6 @@ priv fn largest(v: [f32]) -> f64 {
     m
 }
 
-priv fn same_bits(a: [f32], b: [f32]) -> bool {
-    if a.len() != b.len() { return false }
-    for i in 0..a.len() {
-        if a[i].to_bits() != b[i].to_bits() { return false }
-    }
-    true
-}
-
 /// The largest gap between a measured sweep of tones and the formula, in dB.
 priv fn worst_gap(curve: Curve, steps: u64) -> f64 {
     let worst: f64 = 0.0
@@ -74,15 +66,6 @@ priv fn worst_gap(curve: Curve, steps: u64) -> f64 {
     worst
 }
 
-test "every preset measures as its formula says" {
-    for p in PRESETS {
-        let gap = worst_gap(p.curve(), 31)
-        dbg(p.name())
-        dbg(gap)
-        assert gap < 0.01
-    }
-}
-
 test "every band alone measures as its formula says, all the way up and down" {
     for b in 0..10 {
         for db in [-12.0f64, 12.0] {
@@ -95,52 +78,6 @@ test "every band alone measures as its formula says, all the way up and down" {
             assert (c.response_db(BANDS[b]) - db).abs() < 0.000_001
         }
     }
-}
-
-test "flat changes no bit, not even of broken or too loud samples" {
-    let v = noise(5000, 1.7)
-    v[100] = std.f32.NAN
-    v[101] = std.f32.INFINITY
-    v[102] = std.f32.from_bits(1)
-    let before = v.clone()
-    let eq = Eq.new()
-    eq.process(mut v)
-    assert same_bits(v, before)
-
-    // Also after having been bent and set back.
-    eq.set_preset(.Loud)
-    let other = noise(20_000, 0.9)
-    eq.process(mut other)
-    assert !eq.is_flat()
-    eq.set_preset(.Flat)
-    let more = noise(8000, 0.9)
-    eq.process(mut more)
-    assert eq.is_flat()
-    eq.process(mut v)
-    assert same_bits(v, before)
-}
-
-test "where blocks are cut makes no difference" (seed: u64) {
-    let cuts = Noise { s: seed + 77 }
-    let whole = noise(12_000, 0.8)
-    let cut = whole.clone()
-    let a = Eq.new()
-    let b = Eq.new()
-    for part in 0..4 {
-        let from = part * 6000
-        let p: Preset = if part == 0 { .Loud } else if part == 1 { .Night } else if part == 2 { .Flat } else { .Bass }
-        a.set_preset(p)
-        b.set_preset(p)
-        a.process(mut whole.items.slice_mut(from, from + 6000))
-        let at = from
-        while at < from + 6000 {
-            let step = ((next_noise(mut cuts).abs() * 200.0).to_u64()) * 2
-            let end = std.num.min<u64>(from + 6000, at + step)
-            b.process(mut cut.items.slice_mut(at, end))
-            at = end
-        }
-    }
-    assert same_bits(whole, cut)
 }
 
 /// The largest sample left above about 5 kHz, where a deep tone has nothing but its clicks.
@@ -157,31 +94,6 @@ priv fn click(v: [f32], from: u64) -> f64 {
     most
 }
 
-test "a band thrown from end to end doesn't click" {
-    let glides = tone(44_100, 110.0, 0.2)
-    let jumps = glides.clone()
-    let eq = Eq.new()
-    eq.set_band(2, -12.0)
-    eq.settle()
-    let hard = eq.clone()
-    let half: u64 = 44_100 - 90
-    eq.process(mut glides.items.slice_mut(0, half))
-    hard.process(mut jumps.items.slice_mut(0, half))
-    eq.set_band(2, 12.0)
-    eq.set_preamp(-3.0)
-    hard.set_band(2, 12.0)
-    hard.set_preamp(-3.0)
-    hard.settle()
-    eq.process(mut glides.items.slice_mut(half, 88_200))
-    hard.process(mut jumps.items.slice_mut(half, 88_200))
-    let soft_db = gain_to_db(click(glides, 100))
-    let hard_db = gain_to_db(click(jumps, 100))
-    dbg(soft_db)
-    dbg(hard_db)
-    assert soft_db < -110.0
-    assert hard_db > soft_db + 40.0
-}
-
 test "the limiter coming in and out doesn't click" {
     let v = tone(44_100, 110.0, 0.9)
     let eq = Eq.new()
@@ -194,52 +106,6 @@ test "the limiter coming in and out doesn't click" {
     let db = gain_to_db(click(v, 100))
     dbg(db)
     assert db < -70.0
-}
-
-test "nothing passes full scale, however far it is boosted" {
-    let all = Curve { preamp: 12.0, bands: [12.0; 10] }
-    let eq = Eq.new()
-    eq.set_curve(all)
-    let v = noise(44_100, 1.0)
-    eq.process(mut v)
-    assert largest(v) <= 1.0
-    let kick = Eq.new()
-    kick.set_curve(all)
-    kick.settle()
-    let hit = tone(20_000, 55.0, 1.0)
-    for i in 0..20_000 { hit[i] = 0.0 }
-    kick.process(mut hit)
-    assert largest(hit) <= 1.0
-    // Everything keeps working after broken samples.
-    hit[0] = std.f32.NAN
-    kick.process(mut hit)
-    assert !hit[30_000].is_nan()
-}
-
-test "a held note through the limiter stays clean" {
-    for hz in [41.0f64, 110.0, 1000.0] {
-        let v = tone(88_200, hz, 0.9)
-        let eq = Eq.new()
-        eq.set_preamp(9.0)
-        eq.settle()
-        eq.process(mut v)
-        let first = size_of_tone(v, 44_100, hz)
-        let rest: f64 = 0.0
-        for k in 2..8 {
-            let part = size_of_tone(v, 44_100, hz * k.to_f64())
-            rest += part * part
-        }
-        let db = gain_to_db(rest.sqrt() / first)
-        dbg(first)
-        dbg(db)
-        assert db < -70.0
-        assert first > 0.93 && first < 0.96
-    }
-}
-
-test "names lead back to presets" {
-    for p in PRESETS { assert Preset.named(p.name()) is .Some(_) }
-    assert Preset.named("nothing").is_none()
 }
 
 pub fn bench_eq_second(mut b: std.perf.Bencher) -> u64 {

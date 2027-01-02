@@ -2,7 +2,7 @@
 
 **Русский** · [English](README.en.md) · [Выпуски Windows](https://github.com/yavasilek/Bloodify-Win/releases) · [Сборки и тесты](https://github.com/yavasilek/Bloodify-Win/actions)
 
-Плеер на [Blood](https://github.com/anomalyco/blood) для музыки с компьютера и Spotify Premium. В основе — [ветка Windows оригинального Bloodify](https://github.com/awesamarth/bloodify/tree/03c0e58fcd24b3549749cedb34d5161f44ed84a9). Медиатека, интерфейс, очередь, эквалайзер и декодер Vorbis написаны на Blood. Системные функции Windows используют C и Win32.
+Плеер на [Blood](https://github.com/anomalyco/blood) для музыки с компьютера и Spotify Premium. В основе — [ветка Windows оригинального Bloodify](https://github.com/awesamarth/bloodify/tree/44973bf2d5cf1e9effaeeef784fbed769a6e61a1). Медиатека, интерфейс, очередь, эквалайзер и декодер Vorbis написаны на Blood. Системные функции Windows используют C и Win32.
 
 ## Первый запуск
 

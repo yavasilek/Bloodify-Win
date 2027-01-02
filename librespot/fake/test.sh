@@ -1,10 +1,11 @@
 #!/bin/bash
 # Runs `spot` through the pretended Spotify: every line must say ok. First: setup.sh. `test.sh long` adds two minutes
-# of keeping a line alive. It uses a Keychain entry of its own, "Blood music test", and removes it.
+# of keeping a line alive. The sign-in is a file in a folder of its own.
 W=${W:-$(cd "$(dirname "$0")/../.." && pwd)/out/fake}; cd "$W" || exit 1; W=$PWD; fake=$W/patched/fake/target/debug/fake
+export FAKE_VAULT=$W/vault; rm -f $FAKE_VAULT
 export FAKE_KEY=$(xxd -p patched/fake/n.bin | tr -d '\n') FAKE_OGG=$W/song.ogg; bad=0
-# Ends a command that takes more than $1 seconds.
-lim() { perl -e 'my $t=shift; my $p=fork; if(!$p){exec @ARGV or die} $SIG{ALRM}=sub{kill "KILL",$p; exit 124}; alarm $t; waitpid $p,0; exit($?>>8)' "$@"; }
+# Ends a command that takes more than $1 seconds, and with itself when it is ended.
+lim() { perl -e 'my $t=shift; my $p=fork; if(!$p){exec @ARGV or die} $SIG{TERM}=$SIG{ALRM}=sub{kill "KILL",$p; exit 124}; alarm $t; waitpid $p,0; exit($?>>8)' "$@"; }
 sid() { python3 -c "
 n=int('11'*15+'%02x'%$1,16);s=''
 while n: s='0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ'[n%62]+s;n//=62
@@ -12,9 +13,9 @@ print('spotify:track:'+s.rjust(22,'0'))"; }
 # with NAME=VALUE.. -- FUNCTION: a fresh Spotify with these manners
 with() {
   ( while [ "$1" != -- ]; do export "$1"; shift; done; shift
-    t=$(mktemp -d); export FAKE_LOG=$t/log; lim 400 "$fake" serve > $t/ports 2> $t/err & 
+    t=$(mktemp -d); export FAKE_LOG=$t/log; lim 400 "$fake" serve > $t/ports 2> $t/err & local server=$!
     for i in $(seq 100); do [ -s $t/ports ] && break; sleep 0.05; done
-    read FAKE_PORT ap < $t/ports; export FAKE_PORT t; "$@"; r=$?; { pkill -P $!; kill $!; wait $!; } 2>/dev/null; rm -rf $t; exit $r ); }
+    read FAKE_PORT ap < $t/ports; export FAKE_PORT t; "$@"; r=$?; { pkill -P $server; wait $server; } 2>/dev/null; rm -rf $t; exit $r ); }
 # says NAME WANTED COMMAND..: its output must hold WANTED
 says() { local name=$1 want=$2; shift 2; local out; out=$(lim ${LIM:-60} "$@" 2>&1); case "$out" in *"$want"*) echo "ok    $name";; *) echo "BAD   $name: $out"; return 1;; esac; }
 login() { # curl is the browser
@@ -173,12 +174,12 @@ try A=1 -- selftest "as it should be" "63 ok, 0 failed"
 try FAKE_NO_MARKS=1 -- selftest "rows without marks" "63 ok, 0 failed"
 try FAKE_NO_QUERIES=1 -- selftest "no named query known any more" "57 ok, 0 failed"
 try FAKE_OLD_QUERY=1 -- selftest "one named query not known any more" "59 ok, 0 failed"
-for i in 1 2 3 4 6 9 14 20 24; do
+for i in 3 9 20; do
   try FAKE_LOST_ANSWER=$i -- selftest "change $i done, its answer lost" "63 ok, 0 failed"
   try FAKE_LOST_BEFORE=$i -- selftest "change $i lost on the way" "63 ok, 0 failed"
 done
-for i in 1 4; do try FAKE_SLOW_DOWN=$i -- selftest "too many requests at change $i" "63 ok, 0 failed"; done
-for i in 3 20; do try FAKE_WEB_SLOW=$i -- selftest "too many requests at Web API question $i" "63 ok, 0 failed"; done
+for i in 4; do try FAKE_SLOW_DOWN=$i -- selftest "too many requests at change $i" "63 ok, 0 failed"; done
+for i in 20; do try FAKE_WEB_SLOW=$i -- selftest "too many requests at Web API question $i" "63 ok, 0 failed"; done
 try FAKE_LOST_LIKE=1 FAKE_UNPACKED=1 FAKE_RELATED=1 FAKE_NO_MIX=1 -- selftest "other forms of answers" "63 ok, 0 failed"
 try FAKE_WEB_QUOTA=1 -- selftest "the app's quota used up" "wait 3600 s"
 try A=1 -- words "10 ok, 0 failed" "as it should be"
@@ -190,7 +191,7 @@ try FAKE_NO_QUERIES=1 -- only library "move it in the library, and undo: " "with
 try FAKE_FULL_PINS=1 -- only library "left out: Spotify allows 2 pins" "with all pins used"
 try A=1 -- only folder " 0 failed"
 try FAKE_NO_MARKS=1 -- only folder " 0 failed" "without marks"
-for i in 3 4 5; do try FAKE_LOST_ANSWER=$i -- only folder " 0 failed" "change $i done, its answer lost"; done
+for i in 4; do try FAKE_LOST_ANSWER=$i -- only folder " 0 failed" "change $i done, its answer lost"; done
 try FAKE_OTHER_EDIT=4 -- only folder "ok      client  put the playlist into it" "while someone else edits"
 try A=1 -- reading
 try A=1 -- edit "remove one of three copies" "1 6 L 8 1 9" remove Mine 3

@@ -89,6 +89,13 @@ static void seen_hide(CALayer *l, SEL c, BOOL h) { BOOL was = l.hidden; g_hide(l
 extern double bl_cpu(void), bl_memory(void);
 double brt_cpu(void) { return bl_cpu(); }
 double brt_memory(void) { return bl_memory(); }
+// Millions of instructions since the start: the same whatever else the Mac does, unlike time.
+#include <libproc.h>
+double brt_work(void) {
+    struct rusage_info_v4 u = {0};
+    proc_pid_rusage(getpid(), RUSAGE_INFO_V4, (rusage_info_t *)&u);
+    return (double)u.ri_instructions / 1e6;
+}
 void brt_watch(void) {
     if (g_next) return;
     g_t0 = now_ms();
@@ -484,7 +491,9 @@ int32_t brt_roll(double x, double y, double dy, int32_t n) {
 void brt_key(const uint8_t *s, uint64_t n, int32_t code, uint64_t flags) {
     @autoreleasepool {
     NSString *t = [[NSString alloc] initWithBytes:s length:n encoding:NSUTF8StringEncoding];
-    for (int k = 0; k < 2; k++) [NSApp postEvent:[NSEvent keyEventWithType:k ? NSEventTypeKeyUp : NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:g_number context:nil characters:t charactersIgnoringModifiers:t isARepeat:NO keyCode:(uint16_t)code] atStart:NO];
+    // As a keyboard has it: ⌥ and a letter write another sign.
+    NSString *w = !(flags & NSEventModifierFlagOption) ? t : code == 38 ? @"∆" : code == 0 ? @"å" : t;
+    for (int k = 0; k < 2; k++) [NSApp postEvent:[NSEvent keyEventWithType:k ? NSEventTypeKeyUp : NSEventTypeKeyDown location:NSZeroPoint modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:g_number context:nil characters:w charactersIgnoringModifiers:t isARepeat:NO keyCode:(uint16_t)code] atStart:NO];
     }
 }
 // The red button, pressed.

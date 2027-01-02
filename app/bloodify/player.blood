@@ -12,8 +12,15 @@ pub enum ToPlayer {
     Prime { uri: str, ms: u64 }
     /// A song may be wanted soon: the pointer is on it.
     Warm(str)
+    /// The songs after the next one: they come to the disk once those before them are there, so that the music goes on for a
+    /// while without a network.
+    Ahead(Vec<str>)
+    /// Whether every song is made as loud as the others.
+    Even(bool)
     Opened { uri: str, song: librespot.Song }
     NotOpened { uri: str, why: str, passing: bool, refused: Refused = .No }
+    /// Only Pi's engine asks for it (`away.blood`).
+    Away { gain: f64, hz: f64, slowly: bool }
     Quit
 }
 
@@ -101,6 +108,8 @@ priv struct Parked { uri: str, song: librespot.Song }
 /// Songs kept open besides the one that plays: the next one, and the one that was pressed last. Each holds its file as
 /// Spotify sends it, about 10 MB; of the samples only what the speaker takes next is there.
 const PARKED_MOST: u64 = 2
+/// So many songs after the next one are kept ready too.
+pub const AHEAD: u64 = 2
 
 /// Two songs chosen within `FAST` are skipping; `CALM` after the last of them it is over. Spotify refuses keys for a while
 /// to someone who asks for one after the other.
@@ -115,10 +124,12 @@ pub linear struct Deck {
     priv eq: sound.Eq
     priv volume: f64
     priv gain: f32
+    priv even: bool
     priv reel: Option<Reel>
     /// The song that waits to be opened.
     priv want: Option<Wanted>
     priv next: Option<(u64, str)>
+    priv ahead: Vec<str>
     /// What was made ready ahead; its reel, or its wish for one, has the ticket 0.
     priv primed: Option<(str, u64)>
     priv parked: Vec<Parked>
@@ -128,6 +139,9 @@ pub linear struct Deck {
     priv calm_at: u64
     priv piece: Vec<u8>
     priv block: Vec<f32>
+    /// The same as it sounds from away, while it does; else empty.
+    priv away: Away
+    priv from_away: Vec<f32>
     priv sent: u64
     /// Frames written since the last flush, and where in them the song that is heard began.
     priv written: u64
@@ -157,7 +171,7 @@ pub fn Deck.new(silent: bool) -> Deck {
     let eq = sound.Eq.new()
     eq.settle()
     Deck {
-        speaker: .None, silent, pulled: [], eq, volume: 0.35, gain: 1.0, reel: .None, want: .None, next: .None, primed: .None, parked: [], asked: [], chosen_at: 0, calm_at: 0, piece: Vec.filled(16_384, 0), block: [], sent: 0,
+        speaker: .None, silent, pulled: [], eq, volume: 0.35, gain: 1.0, even: true, reel: .None, want: .None, next: .None, ahead: [], primed: .None, parked: [], asked: [], chosen_at: 0, calm_at: 0, piece: Vec.filled(16_384, 0), block: [], away: Away.new(), from_away: [], sent: 0,
         written: 0, began: 0, base: 0, heard_ticket: 0, follows: .None, playing: false, started: false, since: 0, thin: false, turn: 1, nth: 0, done: false, tend_at: 0, tend_next_at: 0, took_ms: 0, opening: 0, speaker_ms: 0,
     }
 }
@@ -225,7 +239,7 @@ priv fn moment(t: u64, ms: u64) -> u64 { if ms == 0 { std.u64.MAX } else { t + m
 
 /// Lets the song that plays, then the next one, bring what is missing of them to the disk, a small piece at a time and only
 /// as often as they ask for it.
-priv fn Deck.tend(mut d: Deck) needs { DeckWorld } {
+priv fn Deck.tend(mut d: Deck, errands: std.sync.Channel<ToLibrary>) needs { DeckWorld } {
     let t = std.sys.Clock.now()
     if t >= d.tend_at {
         let taken = std.mem.replace(mut d.reel, .None)
@@ -234,10 +248,24 @@ priv fn Deck.tend(mut d: Deck) needs { DeckWorld } {
             if r.song.len() > 0 { d.tend_at = moment(t, r.song[0].tend()) }
             d.put_reel(move r)
         }
+        if d.tend_at == std.u64.MAX { d.tend_next_at = 0 }
     }
     if t >= d.tend_next_at {
         d.tend_next_at = std.u64.MAX
-        if d.next is .Some((_, uri)) { for p in mut d.parked { if p.uri == uri { d.tend_next_at = moment(t, p.song.tend()) } } }
+        // What comes first is whole first: no song waits for one that is further away.
+        let first = d.tend_at == std.u64.MAX && d.want is .None && d.calm_at == 0 && (if d.reel is .Some(r) { r.song.is_empty() || r.song[0].is_whole() } else { false })
+        let line: Vec<str> = if d.next is .Some((_, u)) { [u.clone()] } else { [] }
+        for u in d.ahead { if !line.contains(u) { line.push(u.clone()) } }
+        for i in 0..line.len() {
+            let k = d.parked.find_index({ p => p.uri == line[i] }) ?? {
+                if line[i].starts_with("file:") { continue }
+                if first && i > 0 { d.ask(line[i], errands) }
+                break
+            }
+            d.parked[k].song.all = first && line[i].starts_with("spotify:track:")
+            d.tend_next_at = moment(t, d.parked[k].song.tend())
+            if d.tend_next_at != std.u64.MAX || !first || !d.parked[k].song.is_whole() { break }
+        }
     }
 }
 
@@ -257,6 +285,9 @@ pub fn Deck.take(mut d: Deck, move m: ToPlayer, ring: std.sync.Mutex<Ring>, erra
             }
         }
         .Warm(uri) => if d.want is .None { d.ask(uri, errands) }
+        .Ahead(uris) => d.ahead = uris
+        .Even(on) => d.even = on
+        .Away { gain, hz, slowly } => d.away.go(gain, hz, slowly)
         .Order { o, nth } => {
             d.nth = nth
             d.obey(o, ring, errands, told)
@@ -282,6 +313,8 @@ pub fn Deck.take(mut d: Deck, move m: ToPlayer, ring: std.sync.Mutex<Ring>, erra
                 d.next = .None
                 let _ = told.try_send(.Failed { ticket: t, why, passing, refused })
             }
+            // Until the line changes, or the network is back.
+            d.ahead.retain { x => x != uri }
         }
     }
     true
@@ -384,9 +417,10 @@ priv fn Deck.obey(mut d: Deck, o: Order, ring: std.sync.Mutex<Ring>, errands: st
 /// Keeps a song open for later, and closes what is too many.
 priv fn Deck.park(mut d: Deck, uri: str, move song: librespot.Song) needs { DeckWorld } {
     d.parked.push(Parked { uri: uri.clone(), song })
-    while d.parked.len() > PARKED_MOST {
-        let keep = if d.next is .Some((_, u)) { u.clone() } else { "" }
-        let i = if d.parked[0].uri == keep { 1u64 } else { 0 }
+    let keep = d.ahead.clone()
+    if d.next is .Some((_, u)) { keep.push(u.clone()) }
+    while d.parked.len() > PARKED_MOST + d.ahead.len() {
+        let i = d.parked.find_index({ p => !keep.contains(p.uri) }) ?? 0
         let p = (try d.parked.remove(i)).ok() ?? break
         p.song.close()
     }
@@ -546,7 +580,7 @@ pub fn Deck.fill(mut d: Deck, ring: std.sync.Mutex<Ring>, errands: std.sync.Chan
     // Enough for the speaker's room, and an end to it should a song be made of nothing.
     for _ in 0u64..64 {
         if d.sent < d.block.len() {
-            let took: u64 = if d.speaker is .Some(s) { s.write(d.block[d.sent..d.block.len()]) } else { return }
+            let took: u64 = if d.speaker is .Some(s) { if d.from_away.is_empty() { s.write(d.block[d.sent..d.block.len()]) } else { s.write(d.from_away[d.sent..d.block.len()]) } } else { return }
             if took > 0 { ring.with { mut r => r.add(d.block[d.sent..d.sent + took * 2]) } }
             d.sent += took * 2
             d.written += took
@@ -556,13 +590,18 @@ pub fn Deck.fill(mut d: Deck, ring: std.sync.Mutex<Ring>, errands: std.sync.Chan
         d.sent = 0
         let taken = std.mem.replace(mut d.reel, .None)
         if move taken is .Some(r) {
-            d.gain = r.gain()
+            d.gain = if d.even { r.gain() } else { 1.0 }
             let got: Result<Got, Broken> = try r.read(mut d.block, mut d.piece)
             match got {
                 .Ok(.Some) => {
                     d.put_reel(move r)
                     if d.gain != 1.0 { for x in mut d.block { x *= d.gain } }
                     d.eq.process(mut d.block.items.slice_mut(0, d.block.len()))
+                    d.from_away.clear()
+                    if !d.away.is_here() {
+                        d.from_away.append_cloned(d.block)
+                        d.away.process(mut d.from_away.items.slice_mut(0, d.from_away.len()))
+                    }
                 }
                 .Ok(.Waiting) => {
                     d.put_reel(move r)
@@ -696,7 +735,7 @@ pub fn Deck.turn(mut d: Deck, ring: std.sync.Mutex<Ring>, errands: std.sync.Chan
         d.thin = thin
         let _ = told.try_send(.Thin(thin))
     }
-    d.tend()
+    d.tend(errands)
     Now { ticket: d.heard_ticket, ms: (d.base + (if heard > d.began { heard - d.began } else { 0 })) * 10 / 441, playing: d.playing && d.started, heard, turn: d.turn, nth: d.nth, speaker_ms: d.speaker_ms, at_ns: std.sys.Clock.now() }
 }
 

@@ -213,7 +213,12 @@ fn accesspoint(w: &World, mut c: TcpStream) -> std::io::Result<()> {
 // ---- the web
 
 pub fn reply(c: &mut TcpStream, code: u32, extra: &str, body: &[u8]) -> std::io::Result<()> {
-    write!(c, "HTTP/1.1 {code} X\r\nContent-Length: {}\r\n{extra}\r\n", body.len())?; c.write_all(body)
+    write!(c, "HTTP/1.1 {code} X\r\nContent-Length: {}\r\n{extra}\r\n", body.len())?;
+    // FAKE_PIECES: a longer answer comes in eight pieces with so many milliseconds between them, as over a real network.
+    let ms = flag("FAKE_PIECES") as u64;
+    if ms == 0 || body.len() < 1000 { return c.write_all(body) }
+    for part in body.chunks(body.len().div_ceil(8)) { c.write_all(part)?; c.flush()?; std::thread::sleep(Duration::from_millis(ms)) }
+    Ok(())
 }
 fn dec(s: &str) -> String { let b = s.as_bytes(); let mut o = vec![]; let mut i = 0; while i < b.len() { if b[i] == b'%' { o.push(u8::from_str_radix(&s[i + 1..i + 3], 16).unwrap()); i += 3 } else { o.push(if b[i] == b'+' { b' ' } else { b[i] }); i += 1 } } String::from_utf8(o).unwrap() }
 pub fn form(s: &str) -> HashMap<String, String> { s.split('&').filter(|x| !x.is_empty()).map(|q| { let (a, b) = q.split_once('=').unwrap_or((q, "")); (dec(a), dec(b)) }).collect() }
@@ -324,6 +329,12 @@ fn answer(w: &World, c: &mut TcpStream, method: &str, host: &str, path: &str, qu
             if flag("FAKE_401") > w.nth("spclient") { w.say(format!("{line} -> 401")); return reply(c, 401, "", b""); }
             spclient(w, c, method, path, query, h, line, body)
         }
+        // FAKE_PICS: a folder with the covers c01.jpg to c22.jpg.
+        "i.scdn.co" if std::env::var("FAKE_PICS").is_ok() => {
+            let id = hex::decode(path.rsplit('/').next().unwrap()).unwrap_or(vec![7]);
+            let k = id.iter().rev().take(4).enumerate().map(|(i, x)| (*x as usize) << (8 * i)).sum::<usize>() % 22 + 1;
+            reply(c, 200, "", &std::fs::read(format!("{}/c{k:02}.jpg", std::env::var("FAKE_PICS").unwrap())).unwrap())
+        }
         h2 if h2.starts_with("audio") => {
             let k = w.nth("cdn");
             let range = h.get("range").cloned().unwrap_or_default(); w.say(format!("{line} -> #{k}"));
@@ -374,11 +385,25 @@ fn spclient(w: &World, c: &mut TcpStream, method: &str, path: &str, query: &str,
         if m.entity_request.len() < 20 { w.say(format!("{line} canonical={} {m}", m.write_to_bytes().unwrap() == body)); } else { w.say(format!("{line} canonical={} {} records", m.write_to_bytes().unwrap() == body, m.entity_request.len())); assert!(m.entity_request.len() <= 200); }
         let mut out = BatchedExtensionResponse::new(); let mut arr = EntityExtensionDataArray::new();
         arr.extension_kind = EnumOrUnknown::from_i32(10);
+        // FAKE_BUSY: so many times each batch gets "502" for all that is in it, though it is there.
+        let busy = flag("FAKE_BUSY") > 0 && m.entity_request.len() > 1 && flag("FAKE_BUSY") > w.nth(&format!("records {} {}", m.entity_request[0].entity_uri, m.entity_request.len()));
         for e in &m.entity_request {
             let id = SpotifyId::from_base62(e.entity_uri.rsplit(':').next().unwrap()).unwrap().to_raw();
             let mut d = p::entity_extension_data::EntityExtensionData::new(); d.entity_uri = e.entity_uri.clone();
             let kind = e.query[0].extension_kind.value();
+            if busy { d.header.mut_or_insert_default().status_code = 502; arr.extension_data.push(d); continue }
             if let Some(b) = crate::library::record(kind, &id) { d.header.mut_or_insert_default().status_code = 200; d.extension_data.mut_or_insert_default().value = b; arr.extension_data.push(d); continue }
+            if kind == 10 && id[..12] == [0x33; 12] && flag("FAKE_MANY") > 0 {
+                // Each with a cover, an artist and a file of its own, as in a real list.
+                let n = u32::from_be_bytes(id[12..].try_into().unwrap());
+                let mut t = track(1); t.set_gid(id.to_vec()); t.set_name(format!("Many {n}")); t.set_duration(313_000);
+                t.artist.clear(); let mut ar = p::metadata::Artist::new(); ar.set_gid(gid(110 + (n / 4 % 5) as u8)); ar.set_name(format!("Somebody {}", n / 4)); t.artist.push(ar);
+                let wide = |k: u8, n: u32| { let mut v = vec![0x22u8; 20]; v[14] = k; v[16..].copy_from_slice(&n.to_be_bytes()); v };
+                let al = t.album.mut_or_insert_default(); al.set_gid(gid(100 + (n / 4 % 10) as u8)); al.set_name(format!("Record {}", n / 4));
+                for (k, im) in al.cover_group.mut_or_insert_default().image.iter_mut().enumerate() { im.set_file_id(wide(k as u8 + 1, n / 4)); }
+                for (k, f) in t.file.iter_mut().enumerate() { f.set_file_id(wide(10 + k as u8, n)); }
+                d.header.mut_or_insert_default().status_code = 200; d.extension_data.mut_or_insert_default().value = t.write_to_bytes().unwrap(); arr.extension_data.push(d); continue
+            }
             if kind == 10 && id[..12] == [0x33; 12] { let mut t = p::metadata::Track::new(); t.set_gid(id.to_vec()); t.set_name(format!("Many {}", u32::from_be_bytes(id[12..].try_into().unwrap()))); t.set_duration(1000); let mut al = p::metadata::Album::new(); let n = id[15] / 3; al.set_name("Many".into()); let mut im = p::metadata::Image::new(); im.set_file_id(fid(n)); im.set_width(300); al.cover_group.mut_or_insert_default().image.push(im); t.album = MessageField::some(al); d.extension_data.mut_or_insert_default().value = t.write_to_bytes().unwrap(); arr.extension_data.push(d); continue }
             if kind == 10 && id[..15] == gid(0)[..15] && id[15] < 90 {
                 d.header.mut_or_insert_default().status_code = 200;

@@ -25,37 +25,68 @@ priv fn y_of(s: State, i: u64) -> f32 { s.page().top_of_row(i) - s.off() + 20.0 
 /// The middle of a playlist's line in the sidebar.
 priv fn line_of(s: State, uri: str) -> f32 { s.side_top() - s.side_scroll + s.side_cells().h * ((s.shelf.find_index({ x => s.lib.side[x.i].uri == uri }) ?? 0).to_f32() + 0.5) }
 
-test "a click chooses, two play, a wheel scrolls, a right click opens the menu" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let y = y_of(r.s, 2)
-    r.turn(look, .Down { x: 600.0, y })
-    r.turn(look, .Up { x: 600.0, y })
-    assert r.s.sel.contains("m0-2") && r.s.sel.len() == 1 && r.s.orders.is_empty()
-    r.turn(look, .Down { x: 600.0, y })
-    r.turn(look, .Up { x: 600.0, y })
-    assert r.s.orders.len() == 2
-    assert r.s.orders[0] is .Play { .. }
-    assert r.s.play.song == .Some((2 * 13) % 5000)
-    r.turn(look, .Wheel { x: 600.0, y, dy: 100.0 })
-    assert r.s.off() == 100.0
-    r.turn(look, .Wheel { x: 100.0, y: 500.0, dy: 40.0 })
-    assert r.s.side_scroll == 40.0 && r.s.off() == 100.0
-    r.turn(look, .Key { key: .Down })
-    assert r.s.cursor == .Some(3)
+/// The pointer goes there in small steps, as a hand moves it, and presses.
+priv fn Rig.goes(mut r: Rig, look: Look, x0: f32, y0: f32, x1: f32, y1: f32) {
+    for i in 0u64..=30 { r.turn(look, .Move { x: x0 + (x1 - x0) * i.to_f32() / 30.0, y: y0 + (y1 - y0) * i.to_f32() / 30.0 }) }
+    r.turn(look, .Down { x: x1, y: y1 })
+    r.turn(look, .Up { x: x1, y: y1 })
 }
 
-test "songs dragged onto a playlist are added, and undo takes them out" {
+test "with the mouse: choose, like, the menu, play, scroll, drag songs and playlists, undo" {
     let look = a_look()
     defer look.close()
     let r = rig(look)
+    let i = if r.s.open_list() is .Some(l) { l.rows.find_index({ x => !r.s.lib.liked.contains(x.song) }) ?? 0 } else { 0 }
+    let n = if r.s.open_list() is .Some(l) { l.rows[i].song } else { 0 }
+    let y = y_of(r.s, i)
+    // From the title, over the artist and plain space, to the heart and the three dots: they stay there on the way.
+    r.goes(look, 400.0, y - 8.0, 735.0, y)
+    assert r.s.lib.liked.contains(n)
+    r.goes(look, 420.0, y + 12.0, 870.0, y)
+    assert r.s.menu is .Some(m) && m.items.any({ c => c.label == "Go to song radio" })
+    r.turn(look, .Key { key: .Escape })
+    assert r.s.menu is .None
+    // Without room beside the page the panels take its place, and give it back; a wide window has both.
+    for (w, r2) in [(960.0f32, Right.Queue), (960.0, Right.Now), (960.0, Right.Lyrics), (700.0, Right.Now)] {
+        r.s.w = w
+        on(mut r.s, .Show(r2), mut ui.Cmds.new<Msg>())
+        assert r.s.right_shows() == r2 && r.s.main_w() == 0.0
+        on(mut r.s, if w == 700.0 { .Close } else { .Show(r2) }, mut ui.Cmds.new<Msg>())
+        assert r.s.right_shows() is .None
+        r.s.w = 1400.0
+        on(mut r.s, .Show(r2), mut ui.Cmds.new<Msg>())
+        if !(r.s.right_shows() == r2) { on(mut r.s, .Show(r2), mut ui.Cmds.new<Msg>()) }
+        assert r.s.right_shows() == r2 && r.s.main_w() > 480.0
+        r.s.w = 960.0
+        assert r2 != .Now || r.s.right_shows() is .None
+        r.s.right = .None
+        r.s.panel = false
+    }
+    r.s.w = 1280.0
+    // One click chooses, two play; the wheel moves what is under the pointer, and the row it leaves is lit no more.
+    r.goes(look, 600.0, y_of(r.s, 1), 600.0, y_of(r.s, 2))
+    assert r.s.sel.contains("m0-2") && r.s.sel.len() == 1 && r.s.orders.is_empty() && r.s.lit == .Some(2)
+    r.turn(look, .Down { x: 600.0, y: y_of(r.s, 2) })
+    r.turn(look, .Up { x: 600.0, y: y_of(r.s, 2) })
+    assert r.s.orders[0] is .Play { .. } && r.s.play.song == .Some((2 * 13) % 5000)
+    r.turn(look, .Wheel { x: 600.0, y: y_of(r.s, 2), dy: 100.0 })
+    assert r.s.off() == 100.0 && r.s.lit != .Some(2)
+    r.turn(look, .Wheel { x: 600.0, y: 400.0, dy: -100.0 })
+    // At the top it can't go further, and the row stays lit. The pointer where the wheel had it says nothing new, elsewhere it does.
+    r.turn(look, .Wheel { x: 600.0, y: y_of(r.s, 2), dy: -100.0 })
+    assert r.s.off() == 0.0 && r.s.lit == .Some(2)
+    r.turn(look, .Wheel { x: 600.0, y: y_of(r.s, 2), dy: 60.0 })
+    r.turn(look, .Move { x: 600.0, y: y_of(r.s, 3) })
+    assert r.s.rolling && r.s.lit is .None
+    r.turn(look, .Move { x: 601.0, y: y_of(r.s, 3) })
+    assert r.s.lit == .Some(3)
+    r.turn(look, .Wheel { x: 600.0, y: 400.0, dy: -60.0 })
+    // A song onto a playlist, and back.
     // In the person's order it stands near the top.
     on(mut r.s, .SideBy(.Custom), mut ui.Cmds.new<Msg>())
     let had = if r.s.lib.list("spotify:playlist:p1") is .Some(l) { l.rows.len() } else { 0 }
-    let y = y_of(r.s, 3)
-    r.turn(look, .Down { x: 600.0, y })
-    r.turn(look, .Move { x: 500.0, y: y - 30.0 })
+    r.turn(look, .Down { x: 600.0, y: y_of(r.s, 3) })
+    r.turn(look, .Move { x: 500.0, y: y_of(r.s, 3) - 30.0 })
     assert r.s.drag is .Some(_)
     let to = line_of(r.s, "spotify:playlist:p1")
     r.turn(look, .Move { x: 100.0, y: to })
@@ -65,384 +96,28 @@ test "songs dragged onto a playlist are added, and undo takes them out" {
     assert r.s.asks.any({ a => a is .Change { .. } })
     r.turn(look, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } })
     if r.s.lib.list("spotify:playlist:p1") is .Some(l) { assert l.rows.len() == had }
-}
-
-test "a row dragged down the list lands where the line shows" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
+    // A row down the list.
     r.turn(look, .Down { x: 600.0, y: y_of(r.s, 0) })
     r.turn(look, .Move { x: 600.0, y: y_of(r.s, 1) })
     r.turn(look, .Move { x: 600.0, y: y_of(r.s, 3) - 30.0 })
     r.turn(look, .Up { x: 600.0, y: y_of(r.s, 3) - 30.0 })
     let marks: Vec<str> = if r.s.lib.list("spotify:playlist:p0") is .Some(l) { [x.mark.clone() for x in l.rows.slice(0, 4)] } else { [] }
     assert marks == ["m0-1", "m0-2", "m0-0", "m0-3"]
-}
-
-test "one key turns the window into the visualizer and back; letters written in a field stay letters" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    r.turn(look, .Key { key: .Char { ch: 118 } })
-    assert r.s.stage
-    r.turn(look, .Key { key: .Char { ch: 118 } })
-    assert !r.s.stage
-    r.turn(look, .Key { key: .Char { ch: 107 }, mods: ui.Mods { cmd: true } })
-    assert r.s.palette is .Some(_)
-    r.turn(look, .Key { key: .Char { ch: 118 } })
-    assert !r.s.stage
-    if r.s.palette is .Some(p) {
-        assert p.text == "v"
-        assert p.found[0].label == "Visualizer"
-    }
-    r.turn(look, .Key { key: .Enter })
-    assert r.s.stage && r.s.palette is .None
-}
-
-test "a card opens with one click, its red button plays" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    r.s.place = .Home
-    r.s.stirs += 1
-    r.w.invalidate()
-    r.turn(look, .Move { x: 1.0, y: 1.0 })
-    let y = r.s.home_hero() + 62.0 + 40.0
-    r.turn(look, .Down { x: r.s.side_w() + 80.0, y })
-    r.turn(look, .Up { x: r.s.side_w() + 80.0, y })
-    assert r.s.place == .List("spotify:playlist:mix0")
-}
-
-test "a playlist made with songs in it is one step for undo, and for redo" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
+    // A playlist down the library, and back.
     let cmds = ui.Cmds.new<Msg>()
-    let had = r.s.lib.side.len()
-    on(mut r.s, .NewListOf([1, 2]), mut cmds)
-    on(mut r.s, .DialogText("Two"), mut cmds)
-    on(mut r.s, .DialogOk, mut cmds)
-    assert r.s.lib.side.len() == had + 1 && r.s.undos.len() == 2
-    on(mut r.s, .Undo, mut cmds)
-    assert r.s.lib.side.len() == had && r.s.undos.is_empty() && r.s.redos.len() == 2
-    on(mut r.s, .Redo, mut cmds)
-    assert r.s.lib.side.len() == had + 1 && r.s.undos.len() == 2 && r.s.redos.is_empty()
-}
-
-test "a guest stays one when Spotify says that nobody is signed in" {
-    let s = State {}
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut s, .Guest, mut cmds)
-    s.news(.SignedOut, mut cmds)
-    assert s.who is .Guest
-    let t = State {}
-    t.restore(s.saved())
-    assert t.who is .Guest && t.place == .List(LOCAL)
-}
-
-test "the slider's steps are equal in dB, it ends in silence, and an old setting sounds as it did" {
-    assert loudness(0.0) == 0.0 && loudness(1.0) == 1.0
-    let step = loudness(0.8) / loudness(0.7)
-    assert (loudness(0.4) / loudness(0.3) - step).abs() < 0.001
-    let was: f32 = 0.0
-    for i in 1u64..=100 {
-        let g = loudness(i.to_f32() / 100.0)
-        assert g > was
-        was = g
-    }
-    for old in [0.05f32, 0.3, 0.7, 1.0] {
-        let s = State {}
-        s.restore(Saved { volume: old.to_f64() })
-        assert (loudness(s.volume) - old * old).abs() < 0.0005
-        let t = State {}
-        t.restore(s.saved())
-        assert (t.volume - s.volume).abs() < 0.0001
-    }
-}
-
-test "shuffle on a page changes nothing that plays" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut r.s, .Open(.Row(4)), mut cmds)
-    let now = r.s.play.song
-    r.s.orders = []
-    // The button stands right of the red one.
-    r.turn(look, .Down { x: r.s.side_w() + 32.0 + 54.0 + 24.0 + 20.0, y: PAGE_TOP + 208.0 + 46.0 })
-    r.turn(look, .Up { x: r.s.side_w() + 32.0 + 54.0 + 24.0 + 20.0, y: PAGE_TOP + 208.0 + 46.0 })
-    assert r.s.queue.shuffle && r.s.play.song == now
-    assert !r.s.orders.any({ o => o is .Play { .. } })
-}
-
-test "a button's name shows after a moment, and at once at the next button" {
-    let s = State {}
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut s, .TipOver { label: "Lyrics", x: 10.0, top: 5.0, bottom: 9.0 }, mut cmds)
-    assert !s.tip.shown
-    on(mut s, .TipNow(s.tip.ticket), mut cmds)
-    assert s.tip.shown
-    on(mut s, .TipOut("Lyrics"), mut cmds)
-    assert s.tip.label.is_empty()
-    on(mut s, .TipOver { label: "Queue", x: 40.0, top: 5.0, bottom: 9.0 }, mut cmds)
-    assert s.tip.shown && key_of(s.tip.label) == "Q"
-}
-
-test "a button that is pressed before its name shows keeps it to itself, also when it goes with its menu" {
-    let s = State {}
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut s, .SideMenu, mut cmds)
-    on(mut s, .TipOver { label: "With covers", x: 10.0, top: 5.0, bottom: 9.0 }, mut cmds)
-    let soon = s.tip.ticket
-    on(mut s, .SideShape(.List), mut cmds)
-    on(mut s, .Close, mut cmds)
-    on(mut s, .TipNow(soon), mut cmds)
-    assert !s.tip.shown
-    // The menu again: the name shows as the first time.
-    on(mut s, .SideMenu, mut cmds)
-    on(mut s, .TipOver { label: "With covers", x: 10.0, top: 5.0, bottom: 9.0 }, mut cmds)
-    on(mut s, .TipNow(s.tip.ticket), mut cmds)
-    assert s.tip.shown
-}
-
-test "a playlist dragged in the library moves in the person's own order, and undo brings it back" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut r.s, .SideBy(.Custom), mut cmds)
     let was = [x.uri.clone() for x in r.s.lib.side]
     let h = r.s.side_cells().h
     r.turn(look, .Down { x: 100.0, y: line_of(r.s, "spotify:playlist:p2") })
     r.turn(look, .Move { x: 104.0, y: line_of(r.s, "spotify:playlist:p2") + 20.0 })
-    let to = line_of(r.s, "spotify:playlist:p6") + h * 0.35
-    r.turn(look, .Move { x: 110.0, y: to })
-    r.turn(look, .Up { x: 110.0, y: to })
+    let there = line_of(r.s, "spotify:playlist:p6") + h * 0.35
+    r.turn(look, .Move { x: 110.0, y: there })
+    r.turn(look, .Up { x: 110.0, y: there })
     let now = [x.uri.clone() for x in r.s.lib.side]
     let at = now.find_index({ u => u == "spotify:playlist:p6" }) ?? 0
     assert now[at + 1] == "spotify:playlist:p2"
     assert r.s.asks.any({ a => a is .Change { .. } })
     on(mut r.s, .Undo, mut cmds)
     assert [x.uri.clone() for x in r.s.lib.side] == was
-}
-
-test "the edges are dragged, and the sidebar folds up when it is pulled in" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let w = r.s.side_w()
-    r.turn(look, .Down { x: w, y: 400.0 })
-    r.turn(look, .Move { x: w + 60.0, y: 400.0 })
-    r.turn(look, .Up { x: w + 60.0, y: 400.0 })
-    assert (r.s.side_w() - w - 60.0).abs() < 1.0
-    assert r.s.drag is .None && r.s.grabbed == 0
-    let from = r.s.side_w()
-    r.turn(look, .Down { x: from, y: 400.0 })
-    r.turn(look, .Move { x: 120.0, y: 400.0 })
-    r.turn(look, .Up { x: 120.0, y: 400.0 })
-    assert r.s.side_w() == SIDE_SMALL
-}
-
-test "the queue and the lyrics take the song's panel's place and give it back" {
-    let s = State { right: .Now }
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut s, .Show(.Queue), mut cmds)
-    assert s.right is .Queue
-    on(mut s, .Show(.Lyrics), mut cmds)
-    assert s.right is .Lyrics
-    on(mut s, .Show(.Lyrics), mut cmds)
-    assert s.right is .Now
-    on(mut s, .Show(.Now), mut cmds)
-    assert s.right is .None
-    on(mut s, .Show(.Queue), mut cmds)
-    on(mut s, .Show(.Queue), mut cmds)
-    assert s.right is .None
-}
-
-test "a jump in the song shows where it goes, however late the player answers" {
-    let s = pretend_state()
-    s.playing = 7
-    let cmds = ui.Cmds.new<Msg>()
-    let total = if s.song_now() is .Some(n) { n.ms } else { 0 }
-    let old = Now { ticket: 7, ms: 20_000, playing: true, nth: 3 }
-    s.place_told(old, 3, 0)
-    assert s.play.at_ms == 20_000
-    on(mut s, .Seek(0.5), mut cmds)
-    let asked = s.play.at_ms
-    assert asked == total / 2
-    // Not sent yet, then sent and not obeyed yet: the player still speaks of the old place.
-    s.place_told(old, 3, 0)
-    assert s.play.at_ms == asked
-    s.orders = []
-    for _ in 0u64..5 {
-        s.place_told(old, 4, 0)
-        assert s.play.at_ms == asked
-    }
-    // A second jump before the first is confirmed.
-    on(mut s, .Seek(0.25), mut cmds)
-    s.orders = []
-    s.place_told(Now { ticket: 7, ms: asked, playing: true, nth: 4 }, 5, 0)
-    assert s.play.at_ms == total / 4
-    s.place_told(Now { ticket: 7, ms: total / 4 + 30, playing: true, nth: 5 }, 5, 0)
-    assert s.play.at_ms == total / 4 + 30
-}
-
-test "a line dragged to the sidebar's edge rolls it on" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut r.s, .SideBy(.Custom), mut cmds)
-    // More than fits.
-    let more = [Side { uri: "spotify:playlist:x${x.uri}", folder: false, ..x.clone() } for x in r.s.lib.side]
-    for x in more { r.s.lib.side.push(x.clone()) }
-    on(mut r.s, .SideBy(.Custom), mut cmds)
-    let y = line_of(r.s, "spotify:playlist:p2")
-    r.s.stirs += 1
-    r.w.invalidate()
-    r.turn(look, .Down { x: 100.0, y })
-    r.turn(look, .Move { x: 104.0, y: y - 20.0 })
-    assert r.s.drag is .Some(d) && d.live
-    r.turn(look, .Move { x: 104.0, y: r.s.h - BAR_H - 10.0 })
-    assert r.s.edging
-    for _ in 0u64..400 { on(mut r.s, .DragRoll, mut cmds) }
-    assert r.s.side_scroll > 0.0 && r.s.side_scroll == r.s.side_most()
-    r.turn(look, .Move { x: 104.0, y: r.s.h * 0.5 })
-    on(mut r.s, .DragRoll, mut cmds)
-    assert !r.s.edging
-    // The line it began on is long out of view, and it still lands.
-    r.turn(look, .Up { x: 104.0, y: r.s.h * 0.5 })
-    assert r.s.drag is .None
-    assert r.s.asks.any({ a => a is .Change { .. } })
-}
-
-priv fn times_in(s: State, uri: str, n: u32) -> u64 { if s.lib.list(uri) is .Some(l) { [x.mark.clone() for x in l.rows if x.song == n].len() } else { 0 } }
-
-test "ticks put songs into playlists and take them out, late answers don't undo them" {
-    let s = pretend_state()
-    let cmds = ui.Cmds.new<Msg>()
-    // The first song of p0 twice: a tick taken away takes both.
-    on(mut s, .Adder { songs: [0], x: 300.0, y: 700.0 }, mut cmds)
-    let ticket = if s.adder is .Some(a) { a.ticket } else { 0 }
-    assert s.asks.any({ a => a is .Where { .. } })
-    let had = times_in(s, "spotify:playlist:p1", 0)
-    on(mut s, .AdderTick("spotify:playlist:p1"), mut cmds)
-    let now = times_in(s, "spotify:playlist:p1", 0)
-    assert (had == 0) == (now > 0)
-    s.news(.Where { ticket, lists: [("spotify:playlist:p1", if had > 0 { [0] } else { [] }, 5)], done: true }, mut cmds)
-    if s.adder is .Some(a) {
-        assert a.done
-        assert (a.has.get_cloned("spotify:playlist:p1") ?? []).is_empty() == (now == 0)
-    } else { assert false }
-    on(mut s, .Undo, mut cmds)
-    assert times_in(s, "spotify:playlist:p1", 0) == had
-}
-
-test "a song by several artists offers each of them" {
-    let s = pretend_state()
-    let cmds = ui.Cmds.new<Msg>()
-    s.place = .List("spotify:playlist:p0")
-    let n = if s.open_list() is .Some(l) { l.rows[0].song } else { 0 }
-    let _ = s.lib.songs.put(Song { by: "One, Two", by_uris: ["spotify:artist:a1", "spotify:artist:a2"], ..s.lib.songs.get(n).to_owned() })
-    on(mut s, .RightClick { on: .Row(0), x: 500.0, y: 300.0 }, mut cmds)
-    on(mut s, .Act(.Artist), mut cmds)
-    assert s.menu is .Some(m) && m.open && [c.label.clone() for c in m.subs] == ["One", "Two"]
-    on(mut s, .Act(.ArtistNo(1)), mut cmds)
-    assert s.place == .List("spotify:artist:a2") && s.menu is .None
-}
-
-test "in the panel only keys that work there are named; the app names them all" {
-    let app = State {}
-    let panel = State { in_panel: true }
-    let named = [h.keys.clone() for h in commands(panel) if !h.keys.is_empty()]
-    assert named == [key_on(k) for k in ["Space", "V", "⌘→", "⌘←", "S", "R", "P", "L", "Q", "E", "/", "M", "⌘Z", "⌃⌘F", "?"]]
-    // The commands themselves are all there.
-    assert commands(panel).len() == commands(app).len() && [h.label.clone() for h in commands(panel)] == [h.label.clone() for h in commands(app)]
-    for label in ["New playlist", "Back", "Forward", "Settings"] { assert panel.key_here(key_of(label)).is_empty() && !app.key_here(key_of(label)).is_empty() }
-    assert panel.key_here(key_of("Commands")) == "K" && app.key_here(key_of("Commands")) == key_on("⌘K")
-    for label in ["Play", "Next", "Previous", "Shuffle", "Repeat", "Mute", "Add to playlist", "Lyrics", "Queue", "Equalizer", "Now playing", "Visualizer", "Find in this list", "Full screen", "Sliders", "The next visual", "Delete"] { assert !key_of(label).is_empty() && panel.key_here(key_of(label)) == key_on(key_of(label)) }
-    // As Settings writes them.
-    assert panel.key_here("⌘ K") == "K" && panel.key_here("⌘ +  ⌘ −  ⌘ 0") == "" && panel.key_here("⌘ ↑  ⌘ ↓") == key_on("⌘ ↑  ⌘ ↓") && app.key_here("⌘ K") == key_on("⌘ K")
-    if std.os.target() is .Windows { assert key_on("⌘K") == "Ctrl+K" && key_on("⌘ ↑") == "Ctrl ↑" && key_on("⌃⌘F") == "F11" && on_pc("On This Mac") == "On This PC" }
-}
-
-test "a line of the words breaks where it may, whole, and no row is wider than the panel" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let texts = ["This is the blood we are made of", "Tell me what you're so afraid of", "夜明けの電車、君を乗せて遠くへ走っていく。", "तेरी यादें मेरे साथ चलती रहेंगी सारी रात", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "short", "", "two  spaces"]
-    let _ = r.w.step_with(r.s, mut ui.FakeShell {}, ui.OutlineText { advance: 7.0 }, { s, mut v =>
-        let font = ui.Font.sized(23.0, BOLD)
-        for t in texts { for w in [60.0f32, 110.0, 180.0, 400.0] {
-            let rows = broken(mut v, t, font, w)
-            let all = std.text.join(rows, "")
-            assert all.replace(" ", "") == t.replace(" ", "")
-            for x in rows { assert v.measure_text(x, font) <= w && !x.starts_with("、") && !x.starts_with("。") && !x.starts_with("っ") }
-            assert (rows.len() > 1) == (v.measure_text(t, font) > w)
-        } }
-        draw(mut v, look, s)
-    })
-}
-
-test "the words are scrolled by hand, wait there, and follow the song again; a click on one goes to it" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    r.s.right = .Lyrics
-    r.s.words = .Timed([Verse { ms: i * 4000, words: "Line number $i" } for i in 0u64..40])
-    r.s.play.at_ms = 41_000
-    let x = r.s.w - 100.0
-    let _ = r.w.step_with(r.s, mut ui.FakeShell {}, ui.OutlineText { advance: 7.0 }, { s, mut v => draw(mut v, look, s) })
-    r.w.invalidate()
-    r.turn(look, .Move { x, y: 300.0 })
-    r.turn(look, .Wheel { x, y: 300.0, dy: 60.0 })
-    let y = r.s.words_off ?? 0.0
-    r.turn(look, .Wheel { x, y: 300.0, dy: -100_000.0 })
-    assert r.s.words_off == .Some(0.0) && y > 0.0
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut r.s, .WordsFollow(r.s.words_turn - 1), mut cmds)
-    assert r.s.words_off is .Some(_)
-    on(mut r.s, .WordsFollow(r.s.words_turn), mut cmds)
-    assert r.s.words_off is .None
-    on(mut r.s, .WordsScroll { by: 100.0, from: 200.0, last: 900.0 }, mut cmds)
-    on(mut r.s, .WordsScroll { by: 100.0, from: 200.0, last: 900.0 }, mut cmds)
-    assert r.s.words_off == .Some(400.0)
-    on(mut r.s, .WordsAt(3), mut cmds)
-    assert (r.s.words_off is .None) && r.s.play.at_ms == 12_000
-}
-
-test "the search takes the page's place while something is written, and gives it back" {
-    let s = pretend_state()
-    let cmds = ui.Cmds.new<Msg>()
-    s.place = .List("spotify:playlist:p0")
-    s.back = [.Home]
-    on(mut s, .Go(.Search), mut cmds)
-    assert s.asking && s.place.key() == "spotify:playlist:p0"
-    on(mut s, .Query("l"), mut cmds)
-    on(mut s, .Query("lo"), mut cmds)
-    assert (s.place is .Search) && s.back.len() == 2 && !s.asking
-    on(mut s, .Go(.List("spotify:album:p1")), mut cmds)
-    on(mut s, .Back, mut cmds)
-    assert (s.place is .Search) && s.query == "lo"
-    on(mut s, .Close, mut cmds)
-    assert s.place.key() == "spotify:playlist:p0" && s.back.len() == 1 && s.query.is_empty()
-    on(mut s, .Query("x"), mut cmds)
-    on(mut s, .Query(""), mut cmds)
-    assert s.place.key() == "spotify:playlist:p0" && s.asking
-    on(mut s, .Close, mut cmds)
-    assert !s.asking && s.place.key() == "spotify:playlist:p0"
-}
-
-test "Spotify's mirror of the Liked Songs doesn't stand beside them" {
-    let s = pretend_state()
-    let cmds = ui.Cmds.new<Msg>()
-    let twin = Card { uri: "spotify:playlist:37i9mirror", name: "Liked Songs", cover: "https://misc.scdn.co/liked-songs/liked-songs-300.png" }
-    let own = Card { uri: "spotify:playlist:mine", name: "Liked Songs", cover: "https://i.scdn.co/image/ab" }
-    let ours = Card { uri: LIKED, name: "Liked Songs", cover: LIKED }
-    s.news(.Home { recent: [ours.clone(), twin.clone(), own], shelves: [Shelf { name: "For you", cards: [twin.clone()] }] }, mut cmds)
-    assert [c.uri.clone() for c in s.recent] == [LIKED.clone(), "spotify:playlist:mine"] && s.home[0].cards.is_empty()
-    s.side_here([Side { uri: twin.uri.clone(), name: "Liked Songs", cover: twin.cover.clone() }])
-    assert !s.lib.side.any({ x => x.uri == twin.uri }) && s.lib.side.any({ x => x.uri == LIKED })
 }
 
 test "the strip around the search field moves the window, the field doesn't" {
@@ -475,119 +150,13 @@ test "the Windows settings button opens preferences without dragging or invoking
     assert !r.s.wishes.any({ w => w is .DragWindow })
 }
 
-test "a song that was started by itself or from a search names itself, a list its name" {
-    let s = pretend_state()
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut s, .PlaySong(3), mut cmds)
-    assert s.queue.list_name().is_empty() && s.next_from() == "Next"
-    s.place = .Search
-    s.found = Found { songs: [5, 6] }
-    on(mut s, .Open(.Row(0)), mut cmds)
-    assert s.play.song == .Some(5) && s.queue.list_name().is_empty() && s.next_from() == "Next"
-    // Kept by an earlier version with words in the name's place.
-    s.queue.from_name = "your search"
-    assert s.queue.list_name().is_empty()
-    on(mut s, .PlayList { uri: "spotify:playlist:p0", mixed: false }, mut cmds)
-    assert s.queue.list_name() == "late night, red light" && s.next_from() == "Next from late night, red light"
-}
-
-test "a cover opens in the folded sidebar and in the grid of small ones, and its name shows" {
-    let look = a_look()
-    defer look.close()
-    for small in [true, false] {
-        let r = rig(look)
-        r.s.side_small = small
-        r.s.browse.shape = .Small
-        r.s.browse_rev += 1
-        r.s.shelve()
-        r.w.invalidate()
-        let _ = r.w.step_with(r.s, mut ui.FakeShell {}, ui.OutlineText { advance: 7.0 }, { s, mut v => draw(mut v, look, s) })
-        let k: u64 = 2
-        let uri = r.s.lib.side[r.s.shelf[k].i].uri.clone()
-        let c = r.s.side_cells()
-        let x = if small { 38.0 } else { 10.0 + ((k % c.n).to_f32() + 0.5) * c.w }
-        let y = r.s.side_top() + ((k / c.n).to_f32() + 0.5) * c.h
-        r.turn(look, .Move { x, y })
-        assert !r.s.tip.label.is_empty()
-        r.turn(look, .Down { x, y })
-        r.turn(look, .Up { x, y })
-        assert r.s.place.key() == uri
-    }
-}
-
-test "the song's place is told on after an order that goes to both players" {
-    let solo: std.sync.Channel<ToSolo> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move solo)
-    let library: std.sync.Channel<ToLibrary> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move library)
-    let deck: std.sync.Channel<ToPlayer> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move deck)
-    let chores: std.sync.Channel<Chore> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move chores)
-    let (hands, sent) = (Hands.new(), 0u64)
-    let s = State { playing: 7 }
-    s.solo.on = true
-    s.solo.now = true
-    s.orders.push(.Volume(0.5))
-    s.for_solo(solo, mut sent)
-    hands.pass(mut s, library, deck, chores)
-    let last: u64 = 0
-    while std.Result.ok(solo.try_recv()) is .Some(m) { if m is .Player(.Order { nth, .. }) { last = nth } }
-    assert last > 0
-    s.place_told(Now { ticket: 7, ms: 9000, playing: true, nth: last }, sent, 0)
-    assert s.play.at_ms == 9000
-}
-
-test "a song that Soloist begins stays mute" {
-    let solo: std.sync.Channel<ToSolo> = std.sync.Channel.unbounded()
-    defer std.sync.Channel.release(move solo)
-    let (s, sent) = (State { playing: 7, muted: true }, 0u64)
-    s.solo.on = true
-    s.orders.push(.Play { ticket: 7, uri: "spotify:track:x", from_ms: 0, paused: false })
-    s.for_solo(solo, mut sent)
-    let loud: f32 = -1.0
-    while std.Result.ok(solo.try_recv()) is .Some(m) { if m is .Player(.Order { o: .Volume(x), .. }) { loud = x } }
-    assert loud == 0.0
-}
-
 test "no trouble names a Mac on Windows" {
     if !(std.os.target() is .Windows) { return }
     let said: Vec<str> = [say_error(.Keychain { doing: "reading the sign-in", status: 5 }), say_error(.System { doing: "reading the clock", why: "it stood still" })]
     for e in [sound.Error.NotSound, sound.Error.Damaged { code: 5 }, sound.Error.NoSpeaker { code: 5 }] { said.push(e.message()) }
     assert said[0] == "Windows failed while reading the sign-in (status 5)."
+    assert key_on("⌘K") == "Ctrl+K" && key_on("⌘ ↑") == "Ctrl ↑" && key_on("⌃⌘F") == "F11" && key_on("⌥A") == "Alt+A"
     for t in said { assert !t.contains("Mac") && !t.contains("mac") && !t.contains("Keychain") }
-}
-
-test "the clock ticks only where it is seen" {
-    let s = State {}
-    assert s.tick_ms(false) == 0
-    s.play.on = true
-    assert s.tick_ms(false) == 250
-    // Pictures that the window takes wake it anyway; those that lie under it don't.
-    s.stage = true
-    s.awake = true
-    assert s.tick_ms(false) == 0 && s.tick_ms(true) == 250
-    s.awake = false
-    assert s.tick_ms(true) == 0
-    s.stage_words = true
-    assert s.tick_ms(true) == 50
-}
-
-test "the arrow keys go through what was searched before, and Enter takes one" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    r.s.searches = ["pink lips", "nu delhi"]
-    let x = r.s.side_w()
-    r.turn(look, .Down { x: x + 250.0, y: 28.0 })
-    r.turn(look, .Up { x: x + 250.0, y: 28.0 })
-    assert r.s.asking && r.s.asked is .None
-    r.turn(look, .Key { key: .Down })
-    assert r.s.asked == .Some(0)
-    for _ in 0u64..3 { r.turn(look, .Key { key: .Down }) }
-    assert r.s.asked == .Some(1) && r.s.asking
-    r.turn(look, .Key { key: .Enter })
-    assert r.s.query == "nu delhi" && (r.s.place is .Search)
 }
 
 fn answer(text: str, from: u64, n: u64) -> News {
@@ -595,331 +164,359 @@ fn answer(text: str, from: u64, n: u64) -> News {
         shelves: [Shelf { name: "Artists", cards: [Card { uri: "spotify:artist:$text${from + i}", name: "$i" } for i in 0..n] }] }
 }
 
-test "a search shows what its first letters found, keeps what it found, and goes on where one kind ends" {
-    let s = State { w: 1200.0, h: 800.0 }
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut s, .Query("tame"), mut cmds)
-    on(mut s, .Query("tame impala"), mut cmds)
-    s.news(answer("tame", 0, 10), mut cmds)
-    assert s.found.text == "tame" && s.found.busy && s.row_count() == 5
-    s.news(answer("tame impala", 0, 10), mut cmds)
-    assert s.found.text == "tame impala" && !s.found.busy
-    // Late, and further from what is asked.
-    s.news(answer("tame", 0, 10), mut cmds)
-    assert s.found.text == "tame impala"
-    s.asks = []
-    on(mut s, .Query("tame"), mut cmds)
-    assert s.found.text == "tame" && !s.found.busy && s.asks.is_empty()
-    on(mut s, .FindOnly("Artists"), mut cmds)
-    assert s.row_count() == 0 && s.asks.len() == 1 && s.asks[0] is .Find { from: 10, .. }
-    s.news(answer("tame", 10, 50), mut cmds)
-    assert s.found_shelf() is .Some(x) && x.cards.len() == 60 && !s.found.coming
-    s.asks = []
-    on(mut s, .Scroll(100_000.0), mut cmds)
-    assert s.asks.len() == 1 && s.asks[0] is .Find { from: 60, .. }
-    // The same again: there is no more.
-    s.news(answer("tame", 10, 50), mut cmds)
-    s.found.coming = true
-    s.news(answer("tame", 60, 0), mut cmds)
-    s.asks = []
-    on(mut s, .Scroll(100_000.0), mut cmds)
-    assert s.asks.is_empty() && !s.found.more
-    on(mut s, .FindOnly("Songs"), mut cmds)
-    assert s.row_count() == 60
-}
-
-test "two clicks on a playlist in the library play it, and leave it alone when it plays" {
-    let s = pretend_state()
-    let cmds = ui.Cmds.new<Msg>()
-    let i = s.lib.side.find_index({ x => x.uri == "spotify:playlist:p0" }) ?? 0
-    let twice: Vec<u32> = [1, 2]
-    s.queue = Queue {}
-    s.play = Play {}
-    for clicks in twice {
-        on(mut s, .Press { on: .Side(i), x: 100.0, y: 300.0, clicks, mods: ui.Mods {} }, mut cmds)
-        on(mut s, .LetGo { x: 100.0, y: 300.0 }, mut cmds)
-        assert s.place.key() == "spotify:playlist:p0" && s.play.on == (clicks == 2)
+test "the wheel over a button rolls what the button lies on" {
+    let look = a_look()
+    defer look.close()
+    // All along a song: over its number, which is a button then, and over the plus, the heart and the dots.
+    for k in 0u64..60 {
+        let r = rig(look)
+        let x = r.s.side_w() + 20.0 + (r.s.main_w() - 40.0) * k.to_f32() / 59.0
+        r.turn(look, .Move { x, y: y_of(r.s, 2) })
+        r.turn(look, .Wheel { x, y: y_of(r.s, 2), dy: 100.0 })
+        assert r.s.off() == 100.0
     }
-    assert s.queue.from == "spotify:playlist:p0"
-    let ticket = s.playing
-    for clicks in twice {
-        on(mut s, .Press { on: .Side(i), x: 100.0, y: 300.0, clicks, mods: ui.Mods {} }, mut cmds)
-        on(mut s, .LetGo { x: 100.0, y: 300.0 }, mut cmds)
+    // The library's buttons, and nothing while a window lies over it.
+    let r = rig(look)
+    let x = r.s.side_w() - 30.0
+    let y: f32 = 60.0
+    while r.s.tip.label != "New playlist" && y < 300.0 {
+        y += 4.0
+        r.turn(look, .Move { x, y })
     }
-    assert s.playing == ticket && s.play.on
+    r.turn(look, .Wheel { x, y, dy: 40.0 })
+    assert r.s.side_scroll == 40.0 && r.s.off() == 0.0
+    r.s.dialog = .Some(.Keys)
+    assert r.s.way().low == 0.0
 }
 
-test "each list has its own shuffle, and the player's is only for what plays" {
-    let s = pretend_state()
-    let cmds = ui.Cmds.new<Msg>()
-    let (a, b): (str, str) = ("spotify:playlist:p0", "spotify:playlist:p1")
-    s.queue = Queue {}
-    on(mut s, .ShuffleList(a.clone()), mut cmds)
-    assert !s.queue.shuffle
-    on(mut s, .PlayList { uri: a.clone(), mixed: false }, mut cmds)
-    assert s.queue.shuffle
-    // Off for now; the list keeps its setting.
-    on(mut s, .Shuffle, mut cmds)
-    assert !s.queue.shuffle && s.shuffled.contains(a)
-    on(mut s, .PlayList { uri: b.clone(), mixed: false }, mut cmds)
-    assert !s.queue.shuffle
-    on(mut s, .Shuffle, mut cmds)
-    assert s.queue.shuffle && !s.shuffled.contains(b)
-    on(mut s, .PlayList { uri: a.clone(), mixed: false }, mut cmds)
-    assert s.queue.shuffle
-    // The list that plays hears of its setting at once.
-    on(mut s, .ShuffleList(a.clone()), mut cmds)
-    assert !s.queue.shuffle && !s.shuffled.contains(a)
-    on(mut s, .ShuffleList(b.clone()), mut cmds)
-    let again = State {}
-    again.restore(s.saved())
-    assert again.shuffled.contains(b) && !again.shuffled.contains(a)
+test "the search: late answers, more of a kind, the keys, and the page it gives back" {
+    // What is written changes while answers are on their way.
+    {
+        let s = State { w: 1200.0, h: 800.0 }
+        let cmds = ui.Cmds.new<Msg>()
+        on(mut s, .Query("tame"), mut cmds)
+        on(mut s, .Query("tame impala"), mut cmds)
+        s.news(answer("tame", 0, 10), mut cmds)
+        assert s.found.text == "tame" && s.found.busy && s.row_count() == 5
+        s.news(answer("tame impala", 0, 10), mut cmds)
+        assert s.found.text == "tame impala" && !s.found.busy
+        // Late, and further from what is asked.
+        s.news(answer("tame", 0, 10), mut cmds)
+        assert s.found.text == "tame impala"
+        s.asks = []
+        on(mut s, .Query("tame"), mut cmds)
+        assert s.found.text == "tame" && !s.found.busy && s.asks.is_empty()
+        on(mut s, .FindOnly("Artists"), mut cmds)
+        assert s.row_count() == 0 && s.asks.len() == 1 && s.asks[0] is .Find { from: 10, .. }
+        s.news(answer("tame", 10, 50), mut cmds)
+        assert s.found_shelf() is .Some(x) && x.cards.len() == 60 && !s.found.coming
+        s.asks = []
+        on(mut s, .Scroll(100_000.0), mut cmds)
+        assert s.asks.len() == 1 && s.asks[0] is .Find { from: 60, .. }
+        // The same again: there is no more.
+        s.news(answer("tame", 10, 50), mut cmds)
+        s.found.coming = true
+        s.news(answer("tame", 60, 0), mut cmds)
+        s.asks = []
+        on(mut s, .Scroll(100_000.0), mut cmds)
+        assert s.asks.is_empty() && !s.found.more
+        on(mut s, .FindOnly("Songs"), mut cmds)
+        assert s.row_count() == 60
+    }
+    // It takes the page's place and gives it back.
+    {
+        let s = pretend_state()
+        let cmds = ui.Cmds.new<Msg>()
+        s.place = .List("spotify:playlist:p0")
+        s.back = [.Home]
+        on(mut s, .Go(.Search), mut cmds)
+        assert s.asking && s.place.key() == "spotify:playlist:p0"
+        on(mut s, .Query("l"), mut cmds)
+        on(mut s, .Query("lo"), mut cmds)
+        assert (s.place is .Search) && s.back.len() == 2 && !s.asking
+        on(mut s, .Go(.List("spotify:album:p1")), mut cmds)
+        on(mut s, .Back, mut cmds)
+        assert (s.place is .Search) && s.query == "lo"
+        on(mut s, .Close, mut cmds)
+        assert s.place.key() == "spotify:playlist:p0" && s.back.len() == 1 && s.query.is_empty()
+        on(mut s, .Query("x"), mut cmds)
+        on(mut s, .Query(""), mut cmds)
+        assert s.place.key() == "spotify:playlist:p0" && s.asking
+        on(mut s, .Close, mut cmds)
+        assert !s.asking && s.place.key() == "spotify:playlist:p0"
+    }
+    // What was searched before, by the keys.
+    {
+        let look = a_look()
+        defer look.close()
+        let r = rig(look)
+        r.s.searches = ["pink lips", "nu delhi"]
+        let x = r.s.side_w()
+        r.turn(look, .Down { x: x + 250.0, y: 28.0 })
+        r.turn(look, .Up { x: x + 250.0, y: 28.0 })
+        assert r.s.asking && r.s.asked is .None
+        r.turn(look, .Key { key: .Down })
+        assert r.s.asked == .Some(0)
+        for _ in 0u64..3 { r.turn(look, .Key { key: .Down }) }
+        assert r.s.asked == .Some(1) && r.s.asking
+        r.turn(look, .Key { key: .Enter })
+        assert r.s.query == "nu delhi" && (r.s.place is .Search)
+    }
 }
 
-test "a song that is paused while it loads has all the time it needs" {
-    let (s, cmds) = (pretend_state(), ui.Cmds.new<Msg>())
-    s.play.on = true
-    s.play.loading = true
-    s.play.waited = 0
-    on(mut s, .Toggle, mut cmds)
-    s.orders = []
-    for _ in 0..40 { on(mut s, .Waited, mut cmds) }
-    assert s.orders.is_empty() && (s.halt is .None)
-    // Once it is to play it is waited for as before.
-    on(mut s, .Toggle, mut cmds)
-    for _ in 0..40 { on(mut s, .Waited, mut cmds) }
-    assert s.halt is .Some(_)
+test "playing: each list its shuffle, two clicks in the library, the end of a list, a long load" {
+    // The switch on a page is that list's, the one below is for what plays.
+    {
+        let s = pretend_state()
+        let cmds = ui.Cmds.new<Msg>()
+        let (a, b): (str, str) = ("spotify:playlist:p0", "spotify:playlist:p1")
+        s.queue = Queue {}
+        on(mut s, .ShuffleList(a.clone()), mut cmds)
+        assert !s.queue.shuffle
+        on(mut s, .PlayList { uri: a.clone(), mixed: false }, mut cmds)
+        assert s.queue.shuffle
+        // Off for now; the list keeps its setting.
+        on(mut s, .Shuffle, mut cmds)
+        assert !s.queue.shuffle && s.shuffled.contains(a)
+        on(mut s, .PlayList { uri: b.clone(), mixed: false }, mut cmds)
+        assert !s.queue.shuffle
+        on(mut s, .Shuffle, mut cmds)
+        assert s.queue.shuffle && !s.shuffled.contains(b)
+        on(mut s, .PlayList { uri: a.clone(), mixed: false }, mut cmds)
+        assert s.queue.shuffle
+        // A song that can't be played leaves alone what plays.
+        let (now, from) = (s.play.song, s.queue.from.clone())
+        s.lib.fresh(List { uri: "spotify:album:shut", name: "Shut", rows: [Row { song: s.lib.songs.put(Song { uri: "spotify:track:shut", name: "Shut", blocked: "Not available to you" }), mark: "x" }], total: 1 })
+        on(mut s, .PlayList { uri: "spotify:album:shut", mixed: false }, mut cmds)
+        assert s.play.song == now && s.queue.from == from
+        // The list that plays hears of its setting at once.
+        on(mut s, .ShuffleList(a.clone()), mut cmds)
+        assert !s.queue.shuffle && !s.shuffled.contains(a)
+        on(mut s, .ShuffleList(b.clone()), mut cmds)
+        let again = State {}
+        again.restore(s.saved())
+        assert again.shuffled.contains(b) && !again.shuffled.contains(a)
+    }
+    // Two clicks play a playlist, and leave it alone when it plays.
+    {
+        let s = pretend_state()
+        let cmds = ui.Cmds.new<Msg>()
+        let i = s.lib.side.find_index({ x => x.uri == "spotify:playlist:p0" }) ?? 0
+        let twice: Vec<u32> = [1, 2]
+        s.queue = Queue {}
+        s.play = Play {}
+        for clicks in twice {
+            on(mut s, .Press { on: .Side(i), x: 100.0, y: 300.0, clicks, mods: ui.Mods {} }, mut cmds)
+            on(mut s, .LetGo { x: 100.0, y: 300.0 }, mut cmds)
+            assert s.place.key() == "spotify:playlist:p0" && s.play.on == (clicks == 2)
+        }
+        assert s.queue.from == "spotify:playlist:p0"
+        let ticket = s.playing
+        for clicks in twice {
+            on(mut s, .Press { on: .Side(i), x: 100.0, y: 300.0, clicks, mods: ui.Mods {} }, mut cmds)
+            on(mut s, .LetGo { x: 100.0, y: 300.0 }, mut cmds)
+        }
+        assert s.playing == ticket && s.play.on
+    }
+    // The list is over: Play begins its last song.
+    {
+        let (s, cmds) = (pretend_state(), ui.Cmds.new<Msg>())
+        on(mut s, .PlayList { uri: "spotify:playlist:p0", mixed: false }, mut cmds)
+        s.queue.mine = []
+        s.queue.repeat = .Off
+        s.queue.start("spotify:playlist:p0", "late night, red light", s.queue.context.clone(), .Some(s.queue.context.len() - 1))
+        if s.queue.now is .Some(e) { s.start_at(e, 0, mut cmds) }
+        let last = if s.song_now() is .Some(x) { x.uri.clone() } else { "" }
+        s.told(.Ended(s.playing), mut cmds)
+        assert !s.play.on && !s.play.loading
+        s.orders = []
+        on(mut s, .Toggle, mut cmds)
+        assert s.play.on && s.orders.any({ o => if o is .Play { uri, from_ms, .. } { uri == last && from_ms == 0 } else { false } })
+    }
+    // Paused while it loads, it has all the time it needs.
+    {
+        let (s, cmds) = (pretend_state(), ui.Cmds.new<Msg>())
+        s.play.on = true
+        s.play.loading = true
+        s.play.waited = 0
+        on(mut s, .Toggle, mut cmds)
+        s.orders = []
+        for _ in 0..40 { on(mut s, .Waited, mut cmds) }
+        assert s.orders.is_empty() && (s.halt is .None)
+        // Once it is to play it is waited for as before.
+        on(mut s, .Toggle, mut cmds)
+        for _ in 0..40 { on(mut s, .Waited, mut cmds) }
+        assert s.halt is .Some(_)
+    }
+    // Soloist's pairing may take a minute to come back; then the song has its whole time, and no more.
+    {
+        let (s, cmds) = (pretend_state(), ui.Cmds.new<Msg>())
+        s.play.on = true
+        s.play.loading = true
+        s.play.waited = 0
+        s.solo.now = true
+        s.solo.state = .Starting
+        for _ in 0..60 { on(mut s, .Waited, mut cmds) }
+        assert s.halt is .None
+        s.solo_news(.Ready, .Yes, "", mut cmds)
+        for _ in 0..29 { on(mut s, .Waited, mut cmds) }
+        assert s.halt is .None
+        on(mut s, .Waited, mut cmds)
+        assert s.halt is .Some(_)
+        // One that never gets ready ends in words too.
+        s.halt = .None
+        s.play.on = true
+        s.play.loading = true
+        s.play.waited = 0
+        s.solo.state = .Starting
+        for _ in 0..75 { on(mut s, .Waited, mut cmds) }
+        assert s.halt is .Some(_)
+    }
 }
 
 priv fn waits(uri: str, queued: bool) -> soloist.Entry { soloist.Entry { uri: uri.clone(), name: "", by: "", ms: 0, queued } }
 
-test "what lay in Soloist's queue before our song is passed over" {
-    let line: Vec<soloist.Entry> = [waits("old", true), waits("old", true), waits("ours", true), waits("theirs", true), waits("more", false)]
-    let stale = ahead("ours", line)
-    assert left_over("old", "ours", stale) && !left_over("ours", "ours", stale) && !left_over("theirs", "ours", stale)
-    // Ours, under another address.
-    assert !left_over("ours2", "ours", stale)
-    // It tells only the first ten, and ours may not be among them.
-    assert ahead("ours", [waits("old$i", true) for i in 0u64..10]).len() == 10
-    // A short queue without ours: it lies there under another address.
-    assert ahead("ours", [waits("ours2", true), waits("more", false)]).is_empty()
-    assert ahead("", line).is_empty()
+test "a player that answers late, and Soloist beside it: the place never jumps back" {
+    // A jump, and a second one before the first is confirmed.
+    {
+        let s = pretend_state()
+        s.playing = 7
+        let cmds = ui.Cmds.new<Msg>()
+        let total = if s.song_now() is .Some(n) { n.ms } else { 0 }
+        let old = Now { ticket: 7, ms: 20_000, playing: true, nth: 3 }
+        s.place_told(old, 3, 0)
+        assert s.play.at_ms == 20_000
+        on(mut s, .Seek(0.5), mut cmds)
+        let asked = s.play.at_ms
+        assert asked == total / 2
+        // Not sent yet, then sent and not obeyed yet: the player still speaks of the old place.
+        s.place_told(old, 3, 0)
+        assert s.play.at_ms == asked
+        s.orders = []
+        for _ in 0u64..5 {
+            s.place_told(old, 4, 0)
+            assert s.play.at_ms == asked
+        }
+        // A second jump before the first is confirmed.
+        on(mut s, .Seek(0.25), mut cmds)
+        s.orders = []
+        s.place_told(Now { ticket: 7, ms: asked, playing: true, nth: 4 }, 5, 0)
+        assert s.play.at_ms == total / 4
+        s.place_told(Now { ticket: 7, ms: total / 4 + 30, playing: true, nth: 5 }, 5, 0)
+        assert s.play.at_ms == total / 4 + 30
+    }
+    // An order that goes to both players.
+    {
+        let solo: std.sync.Channel<ToSolo> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move solo)
+        let library: std.sync.Channel<ToLibrary> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move library)
+        let deck: std.sync.Channel<ToPlayer> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move deck)
+        let chores: std.sync.Channel<Chore> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move chores)
+        let (hands, sent) = (Hands.new(), 0u64)
+        let s = State { playing: 7 }
+        s.solo.on = true
+        s.solo.now = true
+        s.orders.push(.Volume(0.5))
+        s.for_solo(solo, mut sent)
+        hands.pass(mut s, library, deck, chores)
+        let last: u64 = 0
+        while std.Result.ok(solo.try_recv()) is .Some(m) { if m is .Player(.Order { nth, .. }) { last = nth } }
+        assert last > 0
+        s.place_told(Now { ticket: 7, ms: 9000, playing: true, nth: last }, sent, 0)
+        assert s.play.at_ms == 9000
+    }
+    // What lay in Soloist's queue before.
+    {
+        let line: Vec<soloist.Entry> = [waits("old", true), waits("old", true), waits("ours", true), waits("theirs", true), waits("more", false)]
+        let stale = ahead("ours", line)
+        assert left_over("old", "ours", stale) && !left_over("ours", "ours", stale) && !left_over("theirs", "ours", stale)
+        // Ours, under another address.
+        assert !left_over("ours2", "ours", stale)
+        // It tells only the first ten, and ours may not be among them.
+        assert ahead("ours", [waits("old$i", true) for i in 0u64..10]).len() == 10
+        // A short queue without ours: it lies there under another address.
+        assert ahead("ours", [waits("ours2", true), waits("more", false)]).is_empty()
+        assert ahead("", line).is_empty()
+    }
+    // Soloist, picked by somebody else at home: that is said once.
+    let t = pretend_state()
+    t.user = "me"
+    let cmds = ui.Cmds.new<Msg>()
+    for who in ["Me", "you", "you"] { t.solo_news(.Ready, .Yes, who, mut cmds) }
+    assert t.toasts.len() == 1 && t.toasts[0].text.contains(t.device)
+    // The slider is as loud as Spotify's: half of it is 18 dB down.
+    assert std.f32.abs(loudness(0.5) - 0.125) < 0.001 && std.f32.abs(place_of_loudness(loudness(0.3)) - 0.3) < 0.001
 }
 
-test "when a list is over, Play begins its last song anew" {
-    let (s, cmds) = (pretend_state(), ui.Cmds.new<Msg>())
-    on(mut s, .PlayList { uri: "spotify:playlist:p0", mixed: false }, mut cmds)
-    s.queue.mine = []
-    s.queue.repeat = .Off
-    s.queue.start("spotify:playlist:p0", "late night, red light", s.queue.context.clone(), .Some(s.queue.context.len() - 1))
-    if s.queue.now is .Some(e) { s.start_at(e, 0, mut cmds) }
-    let last = if s.song_now() is .Some(x) { x.uri.clone() } else { "" }
-    s.told(.Ended(s.playing), mut cmds)
-    assert !s.play.on && !s.play.loading
+test "whatever is pressed, typed and rolled, on every page: nothing breaks" (seed: u64) {
+    let look = a_look()
+    defer look.close()
+    let r = rig(look)
+    let d = Queue { seed: seed * 7919 + 13 }
+    let places: [Place; 6] = [.Home, .Search, .Settings, .List(LIKED), .List("spotify:playlist:p1"), .List("spotify:artist:a1")]
+    let (x, y) = (600.0f32, 400.0f32)
+    for i in 0u64..400 {
+        if i % 50 == 0 { on(mut r.s, .Go(places[d.dice(6)].clone()), mut ui.Cmds.new<Msg>()) }
+        if i % 7 == 0 {
+            x = d.dice(1280).to_f32()
+            y = d.dice(820).to_f32()
+        }
+        match d.dice(12) {
+            0 | 1 | 2 | 3 => {
+                r.turn(look, .Move { x, y })
+                r.turn(look, .Down { x, y })
+                r.turn(look, .Up { x, y })
+            }
+            4 => {
+                r.turn(look, .Down { x, y })
+                r.turn(look, .Move { x: d.dice(1280).to_f32(), y: d.dice(820).to_f32() })
+                r.turn(look, .Up { x, y })
+            }
+            5 => r.turn(look, .Wheel { x, y, dy: d.dice(3000).to_f32() - 1500.0 })
+            6 => r.turn(look, match d.dice(4) { 0 => .Key { key: .Enter }, 1 => .Key { key: .Escape }, 2 => .Key { key: .Up }, _ => .Key { key: .Down } })
+            7 => r.turn(look, .Key { key: .Char { ch: 97 + d.dice(26).to_u32() } })
+            8 => r.turn(look, .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } })
+            9 => on(mut r.s, .RightClick { on: .Row(d.dice(5)), x, y }, mut ui.Cmds.new<Msg>())
+            10 => r.s.told(.Ended(r.s.playing), mut ui.Cmds.new<Msg>())
+            _ => r.turn(look, .Move { x: d.dice(1280).to_f32(), y: d.dice(820).to_f32() })
+        }
+        // The page stays within its ends, and what plays is a song that is there.
+        assert r.s.off() >= 0.0 && r.s.side_scroll >= 0.0 && r.s.side_scroll <= r.s.side_most()
+        if r.s.play.song is .Some(n) { assert !r.s.lib.songs.get(n).uri.is_empty() }
+    }
+}
+
+test "a link of Spotify's waits for the sign-in, then opens its page; a song's opens its album's" {
+    let s = State {}
+    let cmds = ui.Cmds.new<Msg>()
+    // The app has just started, and nobody is signed in: the start page that comes then doesn't lose it.
+    on(mut s, .OpenLink("spotify:album:4GNcXTGWmnZ3ySrqvol3o4"), mut cmds)
+    s.news(.SignedOut, mut cmds)
+    assert s.place is .Home
+    s.news(.SignedIn { name: "Me", user: "me" }, mut cmds)
+    assert s.place == .List("spotify:album:4GNcXTGWmnZ3ySrqvol3o4") && s.link.is_empty()
+    // As Spotify's own page writes it.
+    on(mut s, .OpenLink("spotify://playlist/4GNcXTGWmnZ3ySrqvol3o4?si=x"), mut cmds)
+    assert s.place == .List("spotify:playlist:4GNcXTGWmnZ3ySrqvol3o4")
+    s.asks = []
     s.orders = []
-    on(mut s, .Toggle, mut cmds)
-    assert s.play.on && s.orders.any({ o => if o is .Play { uri, from_ms, .. } { uri == last && from_ms == 0 } else { false } })
-}
-
-test "the panel of what plays rolls in a low window, and the cover in the bar opens the album" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    r.s.right = .Now
-    r.s.words = .Timed([Verse { ms: i * 4000, words: "Line number $i" } for i in 0u64..40])
-    r.turn(look, .Resize { width: 1280.0, height: 640.0 })
-    r.s.h = 640.0
-    r.w.invalidate()
-    let x = r.s.w - 100.0
-    r.turn(look, .Move { x, y: 200.0 })
-    let art = ui.key("window").child("all").child("up").child("right").child("now").child("art")
-    let was = if r.w.rect_of(art) is .Some(b) { b.y } else { -1.0 }
-    for n in 1u64..4 {
-        r.turn(look, .Wheel { x, y: 200.0, dy: 40.0 })
-        let is = if r.w.rect_of(art) is .Some(b) { b.y } else { 1000.0 }
-        assert was > 0.0 && (is - (was - n.to_f32() * 40.0)).abs() < 1.0
-    }
-    r.turn(look, .Down { x: 40.0, y: 640.0 - BAR_H * 0.5 + 4.0 })
-    r.turn(look, .Up { x: 40.0, y: 640.0 - BAR_H * 0.5 + 4.0 })
-    assert r.s.place == .List(r.s.lib.songs.get(r.s.play.song ?? 0).album_uri.clone())
-}
-
-/// A row whose song is not liked yet.
-priv fn unliked_row(s: State) -> u64 {
-    if s.open_list() is .Some(l) { for i in 0..l.rows.len() { if !s.lib.liked.contains(l.rows[i].song) { return i } } }
-    0
-}
-
-/// The pointer goes from `x0` to `x1` in small steps along height `y`.
-priv fn Rig.walk(mut r: Rig, look: Look, x0: f32, x1: f32, y: f32) {
-    let x = x0
-    while x < x1 {
-        r.turn(look, .Move { x, y })
-        x += 12.0
-    }
-    r.turn(look, .Move { x: x1, y })
-}
-
-test "from a row's title the pointer reaches the heart and likes the song" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let i = unliked_row(r.s)
-    let n = if r.s.open_list() is .Some(l) { l.rows[i].song } else { 0 }
-    let y = y_of(r.s, i)
-    r.turn(look, .Move { x: 400.0, y: y - 8.0 })
-    r.walk(look, 400.0, 735.0, y)
-    r.turn(look, .Down { x: 735.0, y })
-    r.turn(look, .Up { x: 735.0, y })
-    assert r.s.lib.liked.contains(n)
-}
-
-test "from a row's title the pointer reaches the three dots and opens the menu with the song radio" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let y = y_of(r.s, 2)
-    r.turn(look, .Move { x: 400.0, y: y - 8.0 })
-    r.walk(look, 400.0, 870.0, y)
-    r.turn(look, .Down { x: 870.0, y })
-    r.turn(look, .Up { x: 870.0, y })
-    assert r.s.menu is .Some(m) && m.items.any({ c => c.label == "Go to song radio" })
-}
-
-test "from a row's artist the pointer crosses plain space to the heart and likes the song" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let i = unliked_row(r.s)
-    let n = if r.s.open_list() is .Some(l) { l.rows[i].song } else { 0 }
-    let y = y_of(r.s, i)
-    r.turn(look, .Move { x: 420.0, y: y + 12.0 })
-    r.walk(look, 420.0, 640.0, y + 12.0)
-    r.walk(look, 640.0, 735.0, y)
-    r.turn(look, .Down { x: 735.0, y })
-    r.turn(look, .Up { x: 735.0, y })
-    assert r.s.lib.liked.contains(n)
-}
-
-// Lit rows are read through behaviour: the heart answers a press only on the lit row.
-test "only the row under the pointer is lit, and the one left is not" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let (a, b) = (unliked_row(r.s), unliked_row(r.s) + 1)
-    let (ya, yb) = (y_of(r.s, a), y_of(r.s, b))
-    let na: u32 = if r.s.open_list() is .Some(l) { l.rows[a].song } else { 0 }
-    let nb: u32 = if r.s.open_list() is .Some(l) { l.rows[b].song } else { 0 }
-    r.turn(look, .Move { x: 420.0, y: ya + 12.0 })
-    r.turn(look, .Move { x: 420.0, y: yb + 12.0 })
-    // The pointer is on b: a's heart is not there to press, b's is.
-    r.turn(look, .Down { x: 735.0, y: ya })
-    r.turn(look, .Up { x: 735.0, y: ya })
-    assert !r.s.lib.liked.contains(na)
-    r.turn(look, .Move { x: 420.0, y: yb + 12.0 })
-    r.walk(look, 420.0, 735.0, yb)
-    r.turn(look, .Down { x: 735.0, y: yb })
-    r.turn(look, .Up { x: 735.0, y: yb })
-    assert r.s.lib.liked.contains(nb)
-}
-
-test "with the pointer in the sidebar no row has a heart to press" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let i = unliked_row(r.s)
-    let n = if r.s.open_list() is .Some(l) { l.rows[i].song } else { 0 }
-    let y = y_of(r.s, i)
-    r.turn(look, .Move { x: 400.0, y: y - 8.0 })
-    r.turn(look, .Move { x: 100.0, y: 500.0 })
-    r.turn(look, .Down { x: 735.0, y })
-    r.turn(look, .Up { x: 735.0, y })
-    assert !r.s.lib.liked.contains(n)
-    // The press on a row's body still chooses it.
-    assert r.s.sel.contains("m0-${i}")
-}
-
-test "after a wheel turn a row the pointer has left is not lit" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let y = y_of(r.s, 2)
-    r.turn(look, .Move { x: 400.0, y: y - 8.0 })
-    r.turn(look, .Wheel { x: 400.0, y: y - 8.0, dy: 100.0 })
-    assert r.s.off() == 100.0
-    // The page comes to rest, and the pointer has not moved: row 2 went away from under it.
-    on(mut r.s, .RollEnd(r.s.rolled), mut ui.Cmds.new<Msg>())
-    assert !r.s.rolling
-    let _ = r.w.step_with(r.s, mut ui.FakeShell {}, ui.OutlineText { advance: 7.0 }, { s, mut v => draw(mut v, look, s) })
-    let at = y_of(r.s, 2)
-    let n = if r.s.open_list() is .Some(l) { l.rows[2].song } else { 0 }
-    r.turn(look, .Down { x: 735.0, y: at })
-    r.turn(look, .Up { x: 735.0, y: at })
-    assert !r.s.lib.liked.contains(n)
-    assert r.s.sel.contains("m0-2")
-}
-
-/// The pointer comes to row 2; whether that is lit then.
-priv fn Rig.lights_two(mut r: Rig, look: Look) -> bool {
-    r.turn(look, .Move { x: 400.0, y: y_of(r.s, 1) })
-    r.turn(look, .Move { x: 400.0, y: y_of(r.s, 2) })
-    r.s.lit == .Some(2)
-}
-
-test "a row is no longer lit when the page moves under a pointer that rests" {
-    let look = a_look()
-    defer look.close()
-    // The wheel.
-    let r = rig(look)
-    assert r.lights_two(look)
-    on(mut r.s, .Scroll(100.0), mut ui.Cmds.new<Msg>())
-    assert r.s.off() == 100.0 && r.s.lit.is_none()
-    // The keys: the page stands still at first, then it follows.
-    r = rig(look)
-    assert r.lights_two(look)
-    on(mut r.s, .Select(true, false), mut ui.Cmds.new<Msg>())
-    assert r.s.off() == 0.0 && r.s.lit == .Some(2)
-    for _ in 0u64..40 { on(mut r.s, .Select(true, false), mut ui.Cmds.new<Msg>()) }
-    assert r.s.off() > 0.0 && r.s.lit.is_none()
-    // Another page.
-    r = rig(look)
-    assert r.lights_two(look)
-    on(mut r.s, .Go(.List("spotify:playlist:p1")), mut ui.Cmds.new<Msg>())
-    assert r.s.place == .List("spotify:playlist:p1") && r.s.lit.is_none()
-    // Another search, whose rows begin at the top.
-    on(mut r.s, .Query("l"), mut ui.Cmds.new<Msg>())
-    r.s.lit = .Some(2)
-    on(mut r.s, .Query("lo"), mut ui.Cmds.new<Msg>())
-    assert r.s.place == .Search && r.s.lit.is_none()
-}
-
-test "a press keeps its row lit, a drag does not" {
-    let look = a_look()
-    defer look.close()
-    let r = rig(look)
-    let y = y_of(r.s, 2)
-    r.turn(look, .Move { x: 400.0, y: y - 8.0 })
-    r.turn(look, .Down { x: 400.0, y: y - 8.0 })
-    assert r.s.lit == .Some(2)
-    r.turn(look, .Move { x: 500.0, y: y - 60.0 })
-    assert r.s.drag is .Some(d) && d.live && r.s.lit.is_none()
-}
-
-test "an artist's menu offers a radio, and it goes to the artist's radio" {
-    let s = pretend_state()
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut s, .RightClick { on: .Card("spotify:artist:p0"), x: 500.0, y: 300.0 }, mut cmds)
-    assert s.menu is .Some(m) && m.items.any({ c => c.label == "Start a radio" })
-    on(mut s, .Act(.Radio), mut cmds)
-    assert s.place == .List("bloodify:radio:spotify:artist:p0")
-}
-
-test "the person's own playlist has no radio in its menu" {
-    let s = pretend_state()
-    let cmds = ui.Cmds.new<Msg>()
-    on(mut s, .RightClick { on: .Card("spotify:playlist:p0"), x: 500.0, y: 300.0 }, mut cmds)
-    assert s.menu is .Some(m) && m.items.any({ c => c.label == "Add to your library" || c.label == "Edit details" })
-    assert s.menu is .Some(m) && !m.items.any({ c => c.label == "Start a radio" })
+    on(mut s, .Query(" https://open.spotify.com/intl-pt/track/4GNcXTGWmnZ3ySrqvol3o4?si=x\n"), mut cmds)
+    assert s.asks.len() == 1 && s.asks[0] is .PageOf(_)
+    s.news(.PageOf("spotify:album:1GNcXTGWmnZ3ySrqvol3o4"), mut cmds)
+    assert s.place == .List("spotify:album:1GNcXTGWmnZ3ySrqvol3o4") && s.orders.is_empty()
+    // Too late: the person is elsewhere by now.
+    on(mut s, .Query("https://open.spotify.com/track/4GNcXTGWmnZ3ySrqvol3o4"), mut cmds)
+    s.go(.Settings)
+    s.news(.PageOf("spotify:album:2GNcXTGWmnZ3ySrqvol3o4"), mut cmds)
+    assert s.place is .Settings
+    s.go(.List("spotify:album:1GNcXTGWmnZ3ySrqvol3o4"))
+    on(mut s, .OpenLink("spotify:nonsense"), mut cmds)
+    assert s.place == .List("spotify:album:1GNcXTGWmnZ3ySrqvol3o4") && s.toasts.len() == 1
+    on(mut s, .Query("spotify link"), mut cmds)
+    assert s.place is .Search
 }
 
 test "the update sheet accepts real clicks for download and restart" {

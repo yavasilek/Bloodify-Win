@@ -1,0 +1,137 @@
+/// How the music sounds from somewhere else than right before it: quieter, and only its lows, as through a wall. Only Pi's
+/// engine asks for it; until then it isn't there. What the visuals hear is taken before it.
+namespace bloodify
+
+/// From here on everything is let through.
+pub const OPEN_HZ: f64 = 20_000.0
+priv const RATE: f64 = 44_100.0
+/// The filter's two halves: together a Butterworth of 24 dB an octave.
+priv const DAMP: [f64; 2] = [1.847_759_065, 0.765_366_865]
+/// Frames between two looks at a filter that moves.
+priv const STEP: u64 = 32
+
+priv struct Half { a1: f64 = 0.0, a2: f64 = 0.0, a3: f64 = 0.0, l1: f64 = 0.0, l2: f64 = 0.0, r1: f64 = 0.0, r2: f64 = 0.0 }
+
+pub struct Away {
+    priv gain: f64 = 1.0
+    priv to_gain: f64 = 1.0
+    /// The cutoff as a power of two.
+    priv octave: f64
+    priv to_octave: f64
+    /// How much of the filter is heard, 0 to 1.
+    priv wet: f64 = 0.0
+    priv to_wet: f64 = 0.0
+    priv halves: [Half; 2] = [Half {}, Half {}]
+    /// The share of the way that is left after a frame.
+    priv keep: f64
+}
+
+pub fn Away.new() -> Away {
+    let top = OPEN_HZ.log2()
+    Away { octave: top, to_octave: top, keep: 0.999 }
+}
+
+/// Goes there: within 150 ms, or slowly, in half a second.
+pub fn Away.go(mut a: Away, gain: f64, hz: f64, slowly: bool) {
+    a.to_gain = if gain.is_finite() { std.f64.clamp(gain, 0.0, 1.0) } else { 1.0 }
+    let to = if hz.is_finite() { std.f64.clamp(hz, 40.0, OPEN_HZ) } else { OPEN_HZ }
+    a.to_octave = to.log2()
+    a.to_wet = if to >= OPEN_HZ { 0.0 } else { 1.0 }
+    a.keep = (-1.0 / (RATE * if slowly { 0.1 } else { 0.035 })).exp()
+}
+
+/// Nothing is changed now, and nothing is on its way.
+pub fn Away.is_here(a: Away) -> bool { a.wet == 0.0 && a.to_wet == 0.0 && a.gain == 1.0 && a.to_gain == 1.0 }
+
+priv fn Half.tune(mut h: Half, g: f64, k: f64) {
+    h.a1 = 1.0 / (1.0 + g * (g + k))
+    h.a2 = g * h.a1
+    h.a3 = g * h.a2
+}
+@inline
+priv fn Half.pass(mut h: Half, l: f64, r: f64) -> (f64, f64) {
+    let x = l - h.l2
+    let b = h.a1 * h.l1 + h.a2 * x
+    let low = h.l2 + h.a2 * h.l1 + h.a3 * x
+    h.l1 = 2.0 * b - h.l1
+    h.l2 = 2.0 * low - h.l2
+    let y = r - h.r2
+    let c = h.a1 * h.r1 + h.a2 * y
+    let deep = h.r2 + h.a2 * h.r1 + h.a3 * y
+    h.r1 = 2.0 * c - h.r1
+    h.r2 = 2.0 * deep - h.r2
+    (low, deep)
+}
+
+/// Whole frames, in place.
+pub fn Away.process(mut a: Away, mut samples: [f32]) requires samples.len() % 2 == 0 {
+    let n = samples.len() / 2
+    let far = 1.0 - (a.keep.ln() * STEP.to_f64()).exp()
+    for i in 0..n {
+        if i % STEP == 0 {
+            if a.is_here() {
+                a.halves = [Half {}, Half {}]
+                return
+            }
+            a.octave += (a.to_octave - a.octave) * far
+            let g = (std.f64.PI * std.f64.min(a.octave.exp2(), OPEN_HZ) / RATE).tan()
+            for k in 0..2 { a.halves[k].tune(g, DAMP[k]) }
+        }
+        a.gain = a.to_gain + (a.gain - a.to_gain) * a.keep
+        a.wet = a.to_wet + (a.wet - a.to_wet) * a.keep
+        if (a.gain - a.to_gain).abs() < 0.0001 { a.gain = a.to_gain }
+        if (a.wet - a.to_wet).abs() < 0.0001 { a.wet = a.to_wet }
+        let l = samples[i * 2].to_f64()
+        let r = samples[i * 2 + 1].to_f64()
+        if !l.is_finite() || !r.is_finite() {
+            l = 0.0
+            r = 0.0
+        }
+        let x = (l, r)
+        for k in 0..2 { x = a.halves[k].pass(x.0, x.1) }
+        samples[i * 2] = ((l + (x.0 - l) * a.wet) * a.gain).to_f32()
+        samples[i * 2 + 1] = ((r + (x.1 - r) * a.wet) * a.gain).to_f32()
+    }
+}
+
+/// How loud a tone comes out, against how it went in.
+priv fn passes(mut a: Away, hz: f64) -> f64 {
+    let v: Vec<f32> = []
+    for i in 0u64..44_100 {
+        let x = ((i.to_f64() * hz / RATE * std.f64.TAU).sin() * 0.5).to_f32()
+        v.push(x)
+        v.push(x)
+    }
+    a.process(mut v.items.slice_mut(0, v.len()))
+    let most = 0.0f64
+    for x in v[60_000..88_200] { most = std.f64.max(most, x.to_f64().abs()) }
+    most / 0.5
+}
+
+test "behind a wall the lows stay and the highs go, without a click, and back here nothing is touched" {
+    let a = Away.new()
+    assert a.is_here() && passes(mut a, 5000.0) > 0.99
+    a.go(0.5, 200.0, false)
+    let low = passes(mut a, 50.0)
+    let high = passes(mut a, 800.0)
+    assert low > 0.45 && low < 0.51
+    // Two octaves above: 48 dB.
+    assert high < 0.5 * 0.006
+    // A low tone while it goes back and forth has no step that the tone itself hasn't.
+    let v: Vec<f32> = []
+    for i in 0u64..44_100 { for _ in 0u64..2 { v.push(((i.to_f64() * 60.0 / RATE * std.f64.TAU).sin() * 0.5).to_f32()) } }
+    let step: f64 = 0.0
+    let was: f64 = 0.0
+    for k in 0u64..43 {
+        if k % 8 == 0 { a.go(if k % 16 == 0 { 1.0 } else { 0.2 }, if k % 16 == 0 { OPEN_HZ } else { 150.0 }, false) }
+        a.process(mut v.items.slice_mut(k * 2048, (k + 1) * 2048))
+        for i in k * 1024..(k + 1) * 1024 {
+            if i > 0 { step = std.f64.max(step, (v[i * 2].to_f64() - was).abs()) }
+            was = v[i * 2].to_f64()
+        }
+    }
+    assert step < 0.012
+    a.go(1.0, OPEN_HZ, false)
+    let _ = passes(mut a, 100.0)
+    assert a.is_here()
+}

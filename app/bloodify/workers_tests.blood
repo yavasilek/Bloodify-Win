@@ -1,0 +1,30 @@
+namespace bloodify
+
+test "a folder that lies in another one of them brings its songs once" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bloodify-folders")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        std.sys.Fs.make_dir_all(dir.join("Album")?)?
+        std.sys.Fs.write(dir.join("Album/One.flac")?, b"nothing")?
+        std.sys.Fs.write(dir.join("Two.flac")?, b"nothing")?
+        let whole = dir.path()
+        let part = "$whole/Album"
+        let dirs: Vec<Vec<str>> = [[whole.clone(), part.clone()], [part.clone(), whole.clone()], [whole.clone(), whole.clone()]]
+        // As Windows writes a folder that was chosen.
+        if std.os.target() is .Windows { dirs.push([whole.clone(), part.replace("/", "\\")]) }
+        for ds in dirs {
+            let news: std.sync.Channel<News> = std.sync.Channel.unbounded()
+            defer std.sync.Channel.release(move news)
+            files(.Folders(ds.clone()), news)
+            let got: Vec<News> = []
+            let _ = news.drain(mut got)
+            let names: Vec<str> = []
+            for x in got { if x is .List { list, songs } {
+                assert list.total == list.rows.len()
+                for r in list.rows { names.push(songs[r.song.to_u64()].name.clone()) }
+            } }
+            names.sort()
+            assert names == ["One", "Two"]
+        }
+    }
+}

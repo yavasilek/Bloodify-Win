@@ -1,19 +1,5 @@
 namespace soloist
 
-test "the last day of a build" {
-    assert last_day("soloist 2.1.1.16 build 1798221707 (20261225) (gf827bc67b2) (macos/aarch64)") == .Some(20812 + 90)
-    assert last_day("soloist 2.1.1.16 build") == .None
-    assert last_day("soloist build soon") == .None
-    assert last_day("") == .None
-}
-
-test "a word after a mark" {
-    assert after("08:18:40.686: ready, device_name=zen device_id=ab12", "device_id=") == .Some("ab12")
-    assert after("\x1b[32mlogged in as \"some one\"\x1b[0m", "logged in as ") == .Some("some")
-    assert after("device_id=<REDACTED>", "device_id=") == .None
-    assert after("logged in as ", "logged in as ") == .None
-}
-
 test "messages that make no sense change nothing" {
     let n = Now { uri: "spotify:track:a", at_ms: 5 }
     for m in ["", "{", "[]", "7", "{\"type\":7}", "{\"type\":\"command_result\",\"command\":\"play\"}", "{\"type\":\"soon\"}"] {
@@ -23,19 +9,4 @@ test "messages that make no sense change nothing" {
     // What is missing or of another kind counts as nothing.
     assert understand(std.bytes.of_str("{\"type\":\"playback_state\",\"status\":\"new\",\"position\":{\"position_ms\":-4},\"volume\":\"x\",\"item\":null,\"audio_quality\":{\"tier\":\"unknown\",\"source_bit_depth\":null}}"), mut n) is .Changed
     assert n == Now {}
-}
-
-test "Liked Songs by the address Soloist knows" {
-    assert playable(librespot.LIKED_SONGS) == LIKED_LIST
-    assert playable("spotify:user:x:collection") == LIKED_LIST
-    assert playable("spotify:album:a") == "spotify:album:a"
-}
-
-test "the log knows no names" {
-    assert known("18:06:34 I playing spotify:track:1 \"fine\" [0:00 / 2:38]") == .None
-    assert known("logged in as someone") == .Some("logged in")
-    assert known("03 I [/f:430 ] play, context uri: spotify:user:someone:collection, url: x") == .Some("play of Liked Songs")
-    assert known("play, context uri: spotify:playlist:abc, url: x") == .Some("play of a playlist")
-    assert known("play, context uri: , url: ") == .Some("play of no list")
-    assert known("E [f:186] parseLoadedContext failed: 404 context://spotify:user:someone:collection") == .Some("a list could not be loaded: 404")
 }

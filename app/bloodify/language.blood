@@ -4,6 +4,14 @@ namespace bloodify
 fn State.tr(s: State, english: str) -> str {
     if !s.russian { return english.clone() }
     match english {
+        "Choose" => "Выбрать"
+        "Choose a song in the list" => "Выбрать трек из списка"
+        "Open its menu" => "Открыть меню трека"
+        "Normalize volume" => "Нормализация громкости"
+        "Every song about as loud as the others" => "Примерно одинаковая громкость всех треков"
+        "Spotify's links" => "Ссылки Spotify"
+        "Songs and lists from the browser open here, once you choose Bloodify for them in Windows" => "Открывать ссылки на треки и плейлисты из браузера после выбора Bloodify в настройках Windows"
+
         "5 seconds back, 5 on" => "На 5 секунд назад или вперёд"
         "A few words about it" => "Описание"
         "A small helper from Spotify, for accounts that can't play here" => "Плеер Spotify для аккаунтов с ограничениями"

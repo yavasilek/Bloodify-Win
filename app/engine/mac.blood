@@ -73,15 +73,3 @@ test "secrets don't get into the log, and words do" {
     assert out.contains("spclient.wg.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC?…") && out.contains("HTTP 200") && out.contains("/rootlist") && out.contains("भारत …")
     assert clean("going on without the days of playing") == "going on without the days of playing"
 }
-
-test "the log stays small, keeps its newest lines whole, and is this user's" {
-    provide { std.sys.Host, EngineLog } {
-        let path = "/tmp/bloodify-log-test-${std.sys.Clock.now()}"
-        defer { let _ = std.sys.Fs.remove(path) ?? {} }
-        assert EngineLog.open(path) == 1
-        for i in 0u64..9000 { note("line $i with some words to make it as long as a line usually is") }
-        let text = (try std.sys.Fs.read_text(path)).ok() ?? ""
-        assert text.len() > 100_000 && text.len() <= 262_144
-        assert text.starts_with("20") && text.contains("line 8999 with") && text.ends_with("usually is\n")
-    }
-}

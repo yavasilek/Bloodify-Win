@@ -36,7 +36,7 @@ scene() {
   [ "$(left "$at" | tr -d '\r')" = 0 ] || echo "BAD   $1: it still runs"
 }
 {
-  scene key "" - & scene download "" - & scene play "" paired & scene crash "" paired & scene broken broken paired & scene badkey badkey paired &
+  scene key "" - & scene download "" - & scene play "" paired & scene slow slow paired & scene crash "" paired & scene broken broken paired & scene badkey badkey paired &
   scene passing passing paired & scene denied denied paired & scene expired expired paired & scene rest "" paired & scene renew "" paired new old &
   WANT="HTTP 503" scene offline "" - none & WANT=NotSpotifys scene unsigned "" - bad & WANT=NotSpotifys scene unsigned "" - other &
   # Killed outright, we take it along.

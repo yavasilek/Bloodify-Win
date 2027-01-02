@@ -50,6 +50,7 @@ pub extern service MacWindow {
     fn update_read(mut out: [u8]) -> u64 = "bl_update_read"
     fn folder(russian: i32) = "bl_folder"
     fn taskbar_language(russian: i32) = "bl_taskbar_language"
+    fn links() = "bl_links"
     fn busy(on: i32) = "bl_busy"
     /// Tells the other Bloodify on this Mac that this one plays now.
     fn playing() = "bl_playing"
@@ -63,7 +64,7 @@ pub extern service MacWindow {
     fn leave() = "bl_leave"
 }
 
-/// A step of the volume: 3 dB.
+/// A step of the volume.
 pub const LOUDER: f32 = 0.0545
 
 /// What a number from `next` means; `.None` for one that isn't a message.

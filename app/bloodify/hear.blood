@@ -24,7 +24,8 @@ pub fn State.news(mut s: State, move n: News, mut cmds: ui.Cmds<Msg>) {
 
 priv fn State.learn(mut s: State, move n: News, mut cmds: ui.Cmds<Msg>) {
     match move n {
-        .SignedIn { name } => {
+        .SignedIn { name, user } => {
+            s.user = user
             let of = number_of(name)
             if !s.in_panel && !s.solo.done && s.keys_for != of && s.told_for != of { s.asks.push(.TryKeys) }
             s.who = .In { name }
@@ -32,6 +33,8 @@ priv fn State.learn(mut s: State, move n: News, mut cmds: ui.Cmds<Msg>) {
             s.guest = false
             s.no_entry = ""
             s.offline = false
+            let link = std.mem.replace(mut s.link, "")
+            if !link.is_empty() { s.open_link(link, mut cmds) }
         }
         .SignedOut => if s.guest { s.who = .Guest } else {
             // Songs of this Mac stay: they are read again.
@@ -69,7 +72,7 @@ priv fn State.learn(mut s: State, move n: News, mut cmds: ui.Cmds<Msg>) {
                     x.pinned = o.pinned
                     x.played_ms = o.played_ms
                 } } }
-                for o in s.lib.side { if !o.ordered() { side.push(o.clone()) } }
+                for o in s.lib.side { if !o.ordered() { if o.uri == LIKED { side.insert(0, o.clone()) ?? {} } else { side.push(o.clone()) } } }
             }
             s.side_here(side)
         }
@@ -153,6 +156,8 @@ priv fn State.learn(mut s: State, move n: News, mut cmds: ui.Cmds<Msg>) {
             // The panel's ticks may be wrong now: it is looked at again when it opens.
             s.adder = .None
         }
+        // An answer that comes after the person went elsewhere opens nothing.
+        .PageOf(uri) => if s.place.key() == s.link_from { if uri.is_empty() { s.say("Spotify didn't say where this song is", .Plain, mut cmds) } else { s.go(.List(uri)) } }
         .Looks(xs) => {
             let was = if s.looks.at < s.looks.all.len() { s.looks.all[s.looks.at].id.clone() } else { s.look_wanted.clone() }
             s.looks.all = xs
@@ -181,7 +186,7 @@ priv fn State.learn(mut s: State, move n: News, mut cmds: ui.Cmds<Msg>) {
         .KeysGiven(yes) => if s.who is .In { name } {
             if yes { s.keys_for = number_of(name) } else if !s.play.on && !s.solo.done && !s.solo.open && (s.halt is .None) { s.halt = .Some(Halt { refused: .Account, early: true }) }
         }
-        .Solo { state, hears } => s.solo_news(state, hears, mut cmds)
+        .Solo { state, hears, account } => s.solo_news(state, hears, account, mut cmds)
         .SoloKeyBad => {
             s.solo.state = .NeedsKey
             s.solo.bad = "That doesn't look like a key. Copy the whole of it."
@@ -229,6 +234,8 @@ priv fn State.stand_still(mut s: State, refused: Refused, why: str) {
 
 /// Whatever holds a song up, it ends in words after this many seconds.
 const WAIT_MOST: u64 = 30
+/// Soloist may need longer until its pairing is back: a little more than it is given for that.
+const WAIT_SOLO: u64 = 75
 /// And from this one on the song's line says that it takes long.
 pub const WAIT_LONG: u64 = 3
 
@@ -236,9 +243,10 @@ fn State.waited(mut s: State) {
     // Paused, nothing begins, however long it takes.
     if !s.play.loading || !s.play.on { return }
     s.play.waited += 1
-    if s.play.waited < WAIT_MOST { return }
+    let most = if s.solo.now && (s.solo.state is .Starting) { WAIT_SOLO } else { WAIT_MOST }
+    if s.play.waited < most { return }
     s.orders.push(.Stop)
-    s.stand_still(.No, if s.play.at_ms > 0 { "The rest of this song isn't coming" } else { "It didn't start within $WAIT_MOST seconds" })
+    s.stand_still(.No, if s.play.at_ms > 0 { "The rest of this song isn't coming" } else { "It didn't start within $most seconds" })
 }
 
 pub fn State.told(mut s: State, t: Told, mut cmds: ui.Cmds<Msg>) {
